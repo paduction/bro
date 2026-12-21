@@ -1,0 +1,54 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Bro <contact@browith.me>
+Date: Sun, 1 Nov 2026 23:02:18 +0100
+Subject: [PATCH] =?UTF-8?q?PDF=20:=20la=20carte=20de=20Bro=20au=20lieu=20d?=
+ =?UTF-8?q?e=20la=20barre=20=C2=AB=20lecteur=20PDF=20par=20d=C3=A9faut=20?=
+ =?UTF-8?q?=C2=BB?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Quand Chromium proposerait d'être le lecteur PDF par défaut, il le demande
+par la carte de Bro (bro::ShowDefaultPdfPrompt), en bas à droite de la
+fenêtre ; la barre d'infos en haut ne reste que sans Bro.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
+diff --git a/chrome/browser/ui/pdf/infobar/BUILD.gn b/chrome/browser/ui/pdf/infobar/BUILD.gn
+index 03e1a62ebebeb..bd1f003aa0e65 100644
+--- a/chrome/browser/ui/pdf/infobar/BUILD.gn
++++ b/chrome/browser/ui/pdf/infobar/BUILD.gn
+@@ -23,6 +23,7 @@ source_set("infobar") {
+     "//ui/base/unowned_user_data",
+   ]
+   deps = [
++    "//bro/browser/ui:default_browser_hook",
+     "//chrome/app:branded_strings",
+     "//chrome/app:generated_resources",
+     "//chrome/browser:browser_process",
+diff --git a/chrome/browser/ui/pdf/infobar/pdf_infobar_controller.cc b/chrome/browser/ui/pdf/infobar/pdf_infobar_controller.cc
+index 7a814aa297b2d..6501d740720ed 100644
+--- a/chrome/browser/ui/pdf/infobar/pdf_infobar_controller.cc
++++ b/chrome/browser/ui/pdf/infobar/pdf_infobar_controller.cc
+@@ -4,6 +4,8 @@
+ 
+ #include "chrome/browser/ui/pdf/infobar/pdf_infobar_controller.h"
+ 
++#include "bro/browser/ui/default_browser_hook.h"
++
+ #include <optional>
+ #include <utility>
+ 
+@@ -324,6 +326,12 @@ void PdfInfoBarController::MaybeShowInfoBarCallback(
+     return;
+   }
+ 
++  // Bro: its card, bottom right of the window, rather than an infobar.
++  if (bro::ShowDefaultPdfPrompt(base::OnceClosure())) {
++    SetInfoBarShownRecently();
++    return;
++  }
++
+   auto* infobar_manager =
+       infobars::ContentInfoBarManager::FromWebContents(web_contents);
+ 

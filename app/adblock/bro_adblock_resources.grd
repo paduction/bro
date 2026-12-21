@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Bro's ad blocker data read by the renderers (bro::adblock::
+     CosmeticAgent). Not compressed: read in place from the memory-mapped
+     resource pack, shared by every process. -->
+<grit latest_public_release="0" current_release="1">
+  <outputs>
+    <output filename="grit/bro_adblock_resources.h" type="rc_header">
+      <emit emit_type='prepend'></emit>
+    </output>
+    <output filename="bro_adblock_resources.pak" type="data_package" />
+  </outputs>
+  <release seq="1">
+    <includes>
+      <include name="IDR_BRO_ADBLOCK_COSMETIC_RULES" file="data/cosmetic.dat" type="BINDATA" compress="false" />
+      <include name="IDR_BRO_ADBLOCK_SCRIPTLETS" file="scriptlets.js" type="BINDATA" compress="false" />
+      <!-- Read by the browser (cookie_consent.cc), run in pages. -->
+      <include name="IDR_BRO_COOKIE_ACCEPT" file="cookie_accept.js" type="BINDATA" compress="false" />
+    </includes>
+  </release>
+</grit>

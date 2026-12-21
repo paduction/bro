@@ -1,0 +1,29 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Bro <contact@browith.me>
+Date: Sun, 25 Oct 2026 16:01:54 +0100
+Subject: [PATCH] =?UTF-8?q?Google=20:=20pas=20de=20ListAccounts=20tant=20q?=
+ =?UTF-8?q?ue=20la=20connexion=20Google=20est=20coup=C3=A9e?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Plusieurs fonctionnalités consultent les comptes Google présents dans les
+cookies, ce qui appelait accounts.google.com même sans connexion.
+
+diff --git a/components/signin/internal/identity_manager/gaia_cookie_manager_service.cc b/components/signin/internal/identity_manager/gaia_cookie_manager_service.cc
+index 92b485477138b..954d4ce68d8f3 100644
+--- a/components/signin/internal/identity_manager/gaia_cookie_manager_service.cc
++++ b/components/signin/internal/identity_manager/gaia_cookie_manager_service.cc
+@@ -527,6 +527,12 @@ GaiaCookieManagerService::GetCachedListAccounts() {
+ }
+ 
+ void GaiaCookieManagerService::TriggerListAccounts() {
++  // Bro: while Google sign-in is off (the default), never call Gaia. The
++  // cookie jar then stays "not fresh", which callers already handle.
++  if (!signin_client_->GetPrefs()->GetBoolean(prefs::kSigninAllowed)) {
++    return;
++  }
++
+   // Callers suspect that a check to Gaia needs to be done, don't rely on the
+   // in progress request, conditions might have changed while the request is
+   // in-flight.

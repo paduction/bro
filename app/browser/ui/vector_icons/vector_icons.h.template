@@ -1,0 +1,22 @@
+// vector_icons.h.template is used to generate vector_icons.h. Edit the former
+// rather than the latter.
+
+#ifndef BRO_BROWSER_UI_VECTOR_ICONS_VECTOR_ICONS_H_
+#define BRO_BROWSER_UI_VECTOR_ICONS_VECTOR_ICONS_H_
+
+namespace gfx {
+struct VectorIcon;
+}
+
+#define VECTOR_ICON_TEMPLATE_H(icon_name) \
+extern const gfx::VectorIcon icon_name;
+
+namespace bro {
+
+TEMPLATE_PLACEHOLDER
+
+}  // namespace bro
+
+#undef VECTOR_ICON_TEMPLATE_H
+
+#endif  // BRO_BROWSER_UI_VECTOR_ICONS_VECTOR_ICONS_H_

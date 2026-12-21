@@ -1,0 +1,7 @@
+
+# win-release: optimized Windows build.
+target_cpu = "x64"
+is_official_build = true
+is_debug = false
+is_component_build = false
+symbol_level = 0

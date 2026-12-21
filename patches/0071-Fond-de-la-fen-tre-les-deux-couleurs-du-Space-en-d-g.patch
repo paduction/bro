@@ -1,0 +1,146 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Bro <contact@browith.me>
+Date: Sat, 19 Dec 2026 19:31:50 +0100
+Subject: [PATCH] =?UTF-8?q?Fond=20de=20la=20fen=C3=AAtre=20:=20les=20deux?=
+ =?UTF-8?q?=20couleurs=20du=20Space=20en=20d=C3=A9grad=C3=A9?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
+diff --git a/chrome/browser/ui/views/frame/browser_native_widget_mac.h b/chrome/browser/ui/views/frame/browser_native_widget_mac.h
+index d835d45192e47..652c9f70699f4 100644
+--- a/chrome/browser/ui/views/frame/browser_native_widget_mac.h
++++ b/chrome/browser/ui/views/frame/browser_native_widget_mac.h
+@@ -7,6 +7,7 @@
+ 
+ #include <optional>
+ 
++#include "bro/browser/ui/sidebar_state.h"
+ #include "base/callback_list.h"
+ #include "base/memory/raw_ptr.h"
+ #include "base/memory/weak_ptr.h"
+@@ -144,9 +145,9 @@ class BrowserNativeWidgetMac : public views::NativeWidgetMac,
+   base::CallbackListSubscription glass_eligibility_subscription_;
+   base::CallbackListSubscription multiple_open_profiles_subscription_;
+   base::CallbackListSubscription paint_as_active_subscription_;
+-  // Bro: the active Space's tint changed.
+-  // Bro: the bottom of the Space's ambiance last drawn (a gradient).
+-  std::optional<SkColor> bro_last_bottom_color_;
++  // Bro: the Space's ambiance last drawn (a gradient), and the active Space's
++  // tint changed.
++  std::optional<bro::FrameGradient> bro_last_gradient_;
+   base::CallbackListSubscription bro_tint_subscription_;
+ 
+   // Kept apart from `weak_ptr_factory_`, which UpdateGlassEligibility()
+diff --git a/chrome/browser/ui/views/frame/browser_native_widget_mac.mm b/chrome/browser/ui/views/frame/browser_native_widget_mac.mm
+index 8d0da022a4953..5f66c50bc0b1e 100644
+--- a/chrome/browser/ui/views/frame/browser_native_widget_mac.mm
++++ b/chrome/browser/ui/views/frame/browser_native_widget_mac.mm
+@@ -1236,14 +1236,12 @@ - (NSTouchBar*)makeTouchBar {
+   }
+ 
+   const bool is_active = GetWidget()->ShouldPaintAsActive();
+-  // Bro: the window material takes the active Space's tint, a gradient from
+-  // its color (top) into its companion hue (bottom).
++  // Bro: the window material takes the active Space's colors, a gradient.
+   const SkColor frame_color = browser_view_->GetColorProvider()->GetColor(
+       is_active ? ui::kColorFrameActive : ui::kColorFrameInactive);
+-  const SkColor theme_color =
+-      bro::TintFrameColorForSpace(browser_view_, frame_color);
+-  const SkColor bottom_color =
+-      bro::TintFrameBottomColorForSpace(browser_view_, frame_color);
++  const bro::FrameGradient ambiance =
++      bro::FrameGradientForSpace(browser_view_, frame_color);
++  const SkColor theme_color = ambiance.top;
+ 
+   const bool is_vertical_tabs = browser_view_->ShouldDrawVerticalTabStrip();
+ 
+@@ -1254,20 +1252,23 @@ - (NSTouchBar*)makeTouchBar {
+   // Avoid updating the background view if the theme colors, tab strip
+   // orientation, and multiple open profiles state haven't changed.
+   if (last_theme_color_ == theme_color &&
+-      bro_last_bottom_color_ == bottom_color &&
++      bro_last_gradient_ == ambiance &&
+       last_is_vertical_tabs_ == is_vertical_tabs &&
+       has_multiple_profiles_open_ == are_multiple_profiles_open) {
+     return;
+   }
+ 
+   last_theme_color_ = theme_color;
+-  bro_last_bottom_color_ = bottom_color;
++  bro_last_gradient_ = ambiance;
+   last_is_vertical_tabs_ = is_vertical_tabs;
+   has_multiple_profiles_open_ = are_multiple_profiles_open;
+ 
+-  const double tint_opacity =
+-      GetGlassFrameTintOpacity(color_utils::IsDark(theme_color),
+-                               is_vertical_tabs, has_multiple_profiles_open_);
++  // Bro: an intense gradient lets less of what is behind the window through;
++  // dark or light is the window's, not the color's.
++  const double tint_opacity = std::max(
++      GetGlassFrameTintOpacity(color_utils::IsDark(frame_color),
++                               is_vertical_tabs, has_multiple_profiles_open_),
++      0.85 * ambiance.cover);
+ 
+   const CGFloat r = SkColorGetR(theme_color) / 255.0;
+   const CGFloat g = SkColorGetG(theme_color) / 255.0;
+@@ -1283,32 +1284,34 @@ - (NSTouchBar*)makeTouchBar {
+       gradient = base::apple::ObjCCast<CAGradientLayer>(layer);
+     }
+   }
+-  if (bottom_color != theme_color) {
+-    if (!gradient) {
+-      gradient = [CAGradientLayer layer];
+-      gradient.name = @"bro-ambiance";
+-      gradient.frame = tint_view_.layer.bounds;
+-      gradient.autoresizingMask =
+-          kCALayerWidthSizable | kCALayerHeightSizable;
+-      [tint_view_.layer addSublayer:gradient];
+-    }
+-    CGColorRef top = [NSColor colorWithSRGBRed:r green:g blue:b alpha:tint_opacity].CGColor;
+-    CGColorRef bottom =
+-        [NSColor colorWithSRGBRed:SkColorGetR(bottom_color) / 255.0
+-                            green:SkColorGetG(bottom_color) / 255.0
+-                             blue:SkColorGetB(bottom_color) / 255.0
+-                            alpha:tint_opacity]
+-            .CGColor;
++  [CATransaction begin];
++  // The preview follows the pointer.
++  [CATransaction setDisableActions:YES];
++  if (!gradient) {
++    gradient = [CAGradientLayer layer];
++    gradient.name = @"bro-ambiance";
++    gradient.frame = tint_view_.layer.bounds;
++    gradient.autoresizingMask = kCALayerWidthSizable | kCALayerHeightSizable;
++    [tint_view_.layer insertSublayer:gradient atIndex:0];
++  }
++  gradient.hidden = ambiance.top == ambiance.bottom;
++  if (!gradient.hidden) {
++    // The layer alone shows the colors (the top one would show through).
++    tint_view_.layer.backgroundColor = nil;
++    auto color = [tint_opacity](SkColor color) {
++      return (__bridge id)[NSColor colorWithSRGBRed:SkColorGetR(color) / 255.0
++                                              green:SkColorGetG(color) / 255.0
++                                               blue:SkColorGetB(color) / 255.0
++                                              alpha:tint_opacity]
++          .CGColor;
++    };
+     // y = 0 is the bottom unless the layer is drawn flipped.
+     const bool flipped = tint_view_.layer.contentsAreFlipped;
+-    gradient.startPoint = CGPointMake(0.5, 0);
+-    gradient.endPoint = CGPointMake(0.5, 1);
+-    gradient.colors = flipped ? @[ (__bridge id)top, (__bridge id)bottom ]
+-                              : @[ (__bridge id)bottom, (__bridge id)top ];
+-    gradient.hidden = NO;
+-  } else if (gradient) {
+-    gradient.hidden = YES;
++    gradient.startPoint = CGPointMake(0.5, flipped ? 0 : 1);
++    gradient.endPoint = CGPointMake(0.5, flipped ? 1 : 0);
++    gradient.colors = @[ color(ambiance.top), color(ambiance.bottom) ];
+   }
++  [CATransaction commit];
+ 
+   if (opaque_background_view_) {
+     opaque_background_view_.layer.backgroundColor =

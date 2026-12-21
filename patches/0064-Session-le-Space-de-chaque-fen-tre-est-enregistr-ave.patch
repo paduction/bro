@@ -1,0 +1,63 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Bro <contact@browith.me>
+Date: Thu, 26 Nov 2026 08:50:12 +0100
+Subject: [PATCH] =?UTF-8?q?Session=20:=20le=20Space=20de=20chaque=20fen?=
+ =?UTF-8?q?=C3=AAtre=20est=20enregistr=C3=A9=20avec=20elle=20et=20retrouv?=
+ =?UTF-8?q?=C3=A9=20=C3=A0=20la=20restauration?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+
+diff --git a/chrome/browser/sessions/session_restore.cc b/chrome/browser/sessions/session_restore.cc
+index 6fd49ad3dae59..64eb109b6ca94 100644
+--- a/chrome/browser/sessions/session_restore.cc
++++ b/chrome/browser/sessions/session_restore.cc
+@@ -4,6 +4,8 @@
+ 
+ #include "chrome/browser/sessions/session_restore.h"
+ 
++#include "bro/browser/spaces/tab_space_registry.h"
++
+ #include <stddef.h>
+ 
+ #include <algorithm>
+@@ -958,6 +960,9 @@ class SessionRestoreImpl : public BrowserCollectionObserver {
+       RestoreTabsToBrowser(*window, browser, initial_tab_count,
+                            browser == browser_to_activate, restored_tabs,
+                            &new_group_ids, did_show_browser);
++      // Bro: the window's Space, now that its tabs are back.
++      bro::spaces::NotifyWindowRestored(browser->GetSessionID().id(),
++                                        window->extra_data);
+       // Newly created browsers should be shown by RestoreTabsToBrowser. If they
+       // aren't shown, they are likely to be never shown.
+       if (browser != browser_) {
+diff --git a/chrome/browser/sessions/session_service_base.cc b/chrome/browser/sessions/session_service_base.cc
+index 59f610ada3ad5..1baa2ab7d544e 100644
+--- a/chrome/browser/sessions/session_service_base.cc
++++ b/chrome/browser/sessions/session_service_base.cc
+@@ -4,6 +4,8 @@
+ 
+ #include "chrome/browser/sessions/session_service_base.h"
+ 
++#include "bro/browser/spaces/tab_space_registry.h"
++
+ #include <stddef.h>
+ 
+ #include <memory>
+@@ -794,6 +796,15 @@ void SessionServiceBase::BuildCommandsForBrowser(
+             base::NumberToString(controller->GetUncollapsedWidth())));
+   }
+ 
++  // Bro: the window's values (the Space it shows); rebuilds drop extra data
++  // that is not re-added here.
++  for (const auto& [key, value] :
++       bro::spaces::GetWindowData(browser->GetSessionID().id())) {
++    command_storage_manager()->AppendRebuildCommand(
++        sessions::CreateAddWindowExtraDataCommand(browser->GetSessionID(), key,
++                                                  value));
++  }
++
+   int index = 0;
+   for (const tabs::TabInterface* tab_interface : *tab_strip) {
+     WebContents* tab = tab_interface->GetContents();

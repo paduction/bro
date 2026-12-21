@@ -1,0 +1,77 @@
+[Adblock Plus 2.0]
+! Title: Bro's test list, every case adblock_cosmetic.py handles
+##.ad
+##.ad
+###banner
+##.a-b > .c
+##-webkit-x
+##.-ad
+##.--x
+##.-9
+##div[class^="x.y"]
+##div[id="a#b"] .late
+##:not(.x):not(#y)
+##a:not(:is(.x, .y)) .z
+##a(b(c).d)e).f
+##.sm\:flex
+##.\31 23
+##a[unclosed .k
+##a)x(.q
+##ins.adsbygoogle
+##iframe
+  ##.spaces-around	
+##
+###
+##.
+example.com##.hide-me
+example.com,~shop.example.com,Example.ORG##.promo
+~only-not.com##.generic-but
+example.com#@#.ad
+example.com,other.net#@#.a-b > .c
+#@#.late-exception
+##.late-exception
+example.com##.hide-me
+example.com##.second
+,,example.com,##.third
+ spaced.com , two.com ##  .trim  
+~##.tilde
+*##.star
+example.*##.wild
+example.com#?#.x:-abp-has(.y)
+example.com#$#abort-on-property-read x
+example.com##^script
+example.com##.x:has-text(ad)
+example.com##.x:style(color: red)
+example.com##.x:remove()
+example.com##.x:if-not(.y)
+example.com##.ok:has(> .y)
+youtube.com,m.youtube.com##+js(bro-youtube)
+example.com##+js(set, a.b, true)
+example.com##+js(set-constant.js, 'a b', "c")
+example.com##+js(aopr, x\, y, z)
+example.com##+js(aopw, trailing\)
+example.com##+js(json-prune, a b, , )
+example.com##+js(aopr, ')
+example.com##+js(aopr, "")
+example.com##+js(unknown, x)
+example.com##+js()
+example.com##+js(aopr, a	b)
+example.com##+js(set, a, 1
+##+js(set, generic, 1)
+example.com#@#+js(set, a, 1)
+~no.com##+js(set, a, 1)
+@@||elem.com^$elemhide
+@@||ehide.com^$ehide,script
+@@||gen.com^$generichide
+@@||both.com$ghide,ehide
+@@||UP.com^$elemhide
+@@||path.com/x^$elemhide
+@@||multi.com^$script$elemhide
+@@||noflag.com^$script
+@@nothing##.after-at
+||ads.example^$third-party
+/banner/*/img
+example.com/#hash
+a.com##b##c
+a.com#@#b##c
+a.com##b#@#c

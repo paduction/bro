@@ -1,0 +1,76 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Bro <contact@browith.me>
+Date: Thu, 10 Dec 2026 11:14:36 +0100
+Subject: [PATCH] =?UTF-8?q?PiP=20:=20plus=20de=20plantage=20quand=20le=20l?=
+ =?UTF-8?q?ecteur=20ancr=C3=A9=20dans=20la=20barre=20lat=C3=A9rale=20se=20?=
+ =?UTF-8?q?d=C3=A9tache=20pendant=20qu'une=20fen=C3=AAtre=20passe=20en=20p?=
+ =?UTF-8?q?lein=20=C3=A9cran=20(le=20r=C3=A9glage=20des=20bureaux=20de=20m?=
+ =?UTF-8?q?acOS=20est=20r=C3=A9tabli=20avant=20d'=C3=AAtre=20chang=C3=A9)?=
+ =?UTF-8?q?=20;=20essai=20:=20--bro-pip-dock-test=3Dundock-fullscreen?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
+diff --git a/chrome/browser/ui/views/overlay/video_overlay_window_views.cc b/chrome/browser/ui/views/overlay/video_overlay_window_views.cc
+index b0a8923dd03fa..90b69aab67760 100644
+--- a/chrome/browser/ui/views/overlay/video_overlay_window_views.cc
++++ b/chrome/browser/ui/views/overlay/video_overlay_window_views.cc
+@@ -1590,18 +1590,26 @@ void VideoOverlayWindowViews::SetUpViews() {
+             },
+             weak_factory_.GetWeakPtr(), test == "audio"),
+         base::Seconds(2));
+-    if (test == "undock") {
++    if (test == "undock" || test == "undock-fullscreen") {
+       base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(
+           FROM_HERE,
+           base::BindOnce(
+-              [](base::WeakPtr<VideoOverlayWindowViews> overlay) {
++              [](base::WeakPtr<VideoOverlayWindowViews> overlay,
++                 bool fullscreen) {
+                 if (overlay) {
++#if BUILDFLAG(IS_MAC)
++                  // As when a browser window goes full screen, which hides
++                  // the sidebar it is docked in.
++                  if (fullscreen) {
++                    overlay->OnAnyBrowserEnteredFullscreen();
++                  }
++#endif
+                   overlay->BroSetDocked(false);
+                   LOG(ERROR) << "Bro pip-dock-test: flottant "
+                              << overlay->GetBounds().ToString();
+                 }
+               },
+-              weak_factory_.GetWeakPtr()),
++              weak_factory_.GetWeakPtr(), test == "undock-fullscreen"),
+           base::Seconds(6));
+     }
+   }
+diff --git a/components/remote_cocoa/app_shim/native_widget_ns_window_bridge.mm b/components/remote_cocoa/app_shim/native_widget_ns_window_bridge.mm
+index bf4c9024d095e..b00b182640923 100644
+--- a/components/remote_cocoa/app_shim/native_widget_ns_window_bridge.mm
++++ b/components/remote_cocoa/app_shim/native_widget_ns_window_bridge.mm
+@@ -495,6 +495,10 @@ NSUInteger CountBridgedWindows(NSArray* child_windows) {
+     parent_ = nullptr;
+   }
+ 
++  // Bro: the one `MoveToActiveFullscreenSpace()` would restore later, over the
++  // one set here.
++  RestoreCollectionBehavior();
++
+   // Strip the managed/transient collection behavior bits; they will be reset
+   // later.
+   NSWindowCollectionBehavior collectionBehavior =
+@@ -1926,6 +1930,11 @@ NSUInteger CountBridgedWindows(NSArray* child_windows) {
+ // NativeWidgetNSWindowBridge, NativeWidgetNSWindowBridge:
+ 
+ void NativeWidgetNSWindowBridge::SetVisibleOnAllSpaces(bool always_visible) {
++  // Bro: `MoveToActiveFullscreenSpace()` may have just changed the collection
++  // behavior, not restored yet: AppKit throws when
++  // `NSWindowCollectionBehaviorCanJoinAllSpaces` is added to it (the PiP
++  // docked in the sidebar floats again as a window goes full screen).
++  RestoreCollectionBehavior();
+   gfx::SetNSWindowVisibleOnAllWorkspaces(window_, always_visible);
+   CheckAndNotifyAllWorkspacesStateChanged();
+ }

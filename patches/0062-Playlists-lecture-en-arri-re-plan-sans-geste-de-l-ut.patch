@@ -1,0 +1,152 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Bro <contact@browith.me>
+Date: Thu, 12 Nov 2026 23:39:15 +0100
+Subject: [PATCH] =?UTF-8?q?Playlists=20:=20lecture=20en=20arri=C3=A8re-pla?=
+ =?UTF-8?q?n=20sans=20geste=20de=20l'utilisateur=20dans=20l'onglet=20cach?=
+ =?UTF-8?q?=C3=A9=20de=20la=20playlist=20;=20connecteur=20MCP=20(--bro-mcp?=
+ =?UTF-8?q?)=20lanc=C3=A9=20par=20l'ex=C3=A9cutable=20de=20Bro=20;=20outil?=
+ =?UTF-8?q?=20bro-ai=20(mod=C3=A8le=20d'Apple)=20dans=20les=20Helpers=20;?=
+ =?UTF-8?q?=20fen=C3=AAtre=20PiP=20sans=20cadre,=20plus=20de=20trait=20noi?=
+ =?UTF-8?q?r=20au-dessus=20de=20la=20vid=C3=A9o=20sous=20macOS=2027?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+
+diff --git a/chrome/BUILD.gn b/chrome/BUILD.gn
+index 270da00c43a5d..3a027073a18e5 100644
+--- a/chrome/BUILD.gn
++++ b/chrome/BUILD.gn
+@@ -1072,6 +1072,7 @@ if (is_win) {
+   bundle_data("chrome_framework_helpers") {
+     sources = [
+       "$root_out_dir/app_mode_loader",
++      "$root_out_dir/bro-ai",
+       "$root_out_dir/chrome_crashpad_handler",
+       "$root_out_dir/web_app_shortcut_copier",
+     ]
+@@ -1079,6 +1080,8 @@ if (is_win) {
+     outputs = [ "{{bundle_contents_dir}}/Helpers/{{source_file_part}}" ]
+ 
+     public_deps = [
++      # Bro: Apple's on-device model (bro/browser/ui/apple_ai.h).
++      "//bro/browser/ai:bro_ai",
+       "//chrome/app_shim:app_mode_loader",
+       "//chrome/browser/web_applications/os_integration/mac:web_app_shortcut_copier",
+       "//components/crash/core/app:chrome_crashpad_handler",
+diff --git a/chrome/app/chrome_exe_main_mac.cc b/chrome/app/chrome_exe_main_mac.cc
+index f812b05fd7df5..7e1d61be657cf 100644
+--- a/chrome/app/chrome_exe_main_mac.cc
++++ b/chrome/app/chrome_exe_main_mac.cc
+@@ -21,6 +21,7 @@
+ #include <memory>
+ 
+ #include "base/allocator/early_zone_registration_apple.h"
++#include "bro/browser/ui/mcp_bridge_mac.h"  // nogncheck
+ #include "base/compiler_specific.h"
+ #include "build/branding_buildflags.h"
+ #include "build/build_config.h"
+@@ -162,6 +163,14 @@ __attribute__((visibility("default"))) int main(int argc, char* argv[]) {
+     FatalError("_NSGetExecutablePath: get path failed.");
+   }
+ 
++#if !defined(HELPER_EXECUTABLE)
++  // Bro: `Bro --bro-mcp`, which AI assistants run to reach the running Bro
++  // (bro/browser/ui/mcp_bridge_mac.h).
++  if (bro::IsMcpBridgeCommand(argc, argv)) {
++    return bro::RunMcpBridge(argc, argv, exec_path.get());
++  }
++#endif
++
+ #if defined(HELPER_EXECUTABLE)
+   sandbox::SeatbeltExecServer::CreateFromArgumentsResult seatbelt =
+       sandbox::SeatbeltExecServer::CreateFromArguments(exec_path.get(), argc,
+diff --git a/chrome/browser/BUILD.gn b/chrome/browser/BUILD.gn
+index 5659117f5d87e..56754533e6c6b 100644
+--- a/chrome/browser/BUILD.gn
++++ b/chrome/browser/BUILD.gn
+@@ -1048,6 +1048,7 @@ source_set("core") {
+     "//bro/browser/adblock",
+     "//bro/browser/focus",
+     "//bro/browser/privacy:link_cleaner",
++    "//bro/browser/ui:pip_hook",
+     "//bro/browser/ui:space_search_hook",
+     ":bad_message",
+     ":browser_about_handler",
+diff --git a/chrome/browser/chrome_content_browser_client.cc b/chrome/browser/chrome_content_browser_client.cc
+index 2246f282134c1..7a662e80cb546 100644
+--- a/chrome/browser/chrome_content_browser_client.cc
++++ b/chrome/browser/chrome_content_browser_client.cc
+@@ -16,6 +16,7 @@
+ #include <vector>
+ 
+ #include "bro/browser/privacy/link_cleaner.h"
++#include "bro/browser/ui/pip_hook.h"
+ #include "base/base_switches.h"
+ #include "base/byte_size.h"
+ #include "base/check.h"
+@@ -1031,6 +1032,12 @@ blink::mojom::AutoplayPolicy DetermineWebContentsAutoplayPolicy(
+   AutoplayPolicyStatusObserver* observer =
+       AutoplayPolicyStatusObserver::GetOrCreateForWebContents(web_contents);
+ 
++  // Bro: a playlist's hidden tab (bro/browser/ui/playlist_player.h) starts
++  // its next page by itself.
++  if (bro::IsPlaylistContents(web_contents)) {
++    return blink::mojom::AutoplayPolicy::kNoUserGestureRequired;
++  }
++
+   if (IsAutoplayAllowedByPolicy(web_contents, prefs)) {
+     observer->SetPolicyStatus(PolicyStatus::kAllowedByEnterprisePolicy);
+     return blink::mojom::AutoplayPolicy::kNoUserGestureRequired;
+diff --git a/chrome/browser/ui/views/overlay/video_overlay_window_native_widget_mac.mm b/chrome/browser/ui/views/overlay/video_overlay_window_native_widget_mac.mm
+index 1a9bed4838afe..28876c8b72801 100644
+--- a/chrome/browser/ui/views/overlay/video_overlay_window_native_widget_mac.mm
++++ b/chrome/browser/ui/views/overlay/video_overlay_window_native_widget_mac.mm
+@@ -19,8 +19,14 @@
+ void VideoOverlayWindowNativeWidgetMac::PopulateCreateWindowParams(
+     const views::Widget::InitParams& widget_params,
+     remote_cocoa::mojom::CreateWindowParams* params) {
+-  params->window_class = remote_cocoa::mojom::WindowClass::kFrameless;
+-  params->style_mask = NSWindowStyleMaskFullSizeContentView;
++  // Bro: a plain borderless window. Chromium's frameless class draws it with
++  // a titled window's frame (a title bar of zero height), whose top edge
++  // macOS 27 still lights: a 1 px line across the whole window, its square
++  // corners included, which the shadow outlines in dark above Bro's rounded
++  // player (VideoOverlayWindowViews::BroUpdateCornerRadius draws the
++  // corners; the shadow follows them).
++  params->window_class = remote_cocoa::mojom::WindowClass::kDefault;
++  params->style_mask = NSWindowStyleMaskBorderless;
+ }
+ 
+ void VideoOverlayWindowNativeWidgetMac::BroSetHasShadow(bool has_shadow) {
+diff --git a/components/no_state_prefetch/renderer/no_state_prefetch_utils.cc b/components/no_state_prefetch/renderer/no_state_prefetch_utils.cc
+index 4e67560e8780b..aa79cfdfedb79 100644
+--- a/components/no_state_prefetch/renderer/no_state_prefetch_utils.cc
++++ b/components/no_state_prefetch/renderer/no_state_prefetch_utils.cc
+@@ -11,6 +11,8 @@
+ #include "media/mojo/mojom/media_player.mojom.h"
+ #include "mojo/public/cpp/bindings/generic_pending_receiver.h"
+ #include "mojo/public/cpp/bindings/remote.h"
++#include "third_party/blink/public/common/web_preferences/web_preferences.h"
++#include "third_party/blink/public/mojom/webpreferences/web_preferences.mojom.h"
+ #include "third_party/blink/public/platform/browser_interface_broker_proxy.h"
+ #include "third_party/blink/public/web/web_local_frame.h"
+ #include "third_party/blink/public/web/web_view.h"
+@@ -120,11 +122,16 @@ bool DeferMediaLoad(content::RenderFrame* render_frame,
+   // allow future loads even when hidden to allow playlist-like functionality.
+   //
+   // NOTE: This is also used to defer media loading for NoStatePrefetch.
++  //
++  // Bro: except a playlist's hidden tab (bro/browser/ui/playlist_player.h),
++  // which Bro lets play without a gesture for that.
+   if ((web_frame->View()->GetVisibilityState() !=
+            content::PageVisibilityState::kVisible &&
+        (!has_played_media_before ||
+         DeferredMediaLoadState::ShouldDeferMediaLoad(render_frame)) &&
+-       !web_frame->GetDocument().HasDocumentPictureInPictureWindow()) ||
++       !web_frame->GetDocument().HasDocumentPictureInPictureWindow() &&
++       web_frame->View()->GetWebPreferences().autoplay_policy !=
++           blink::mojom::AutoplayPolicy::kNoUserGestureRequired) ||
+       NoStatePrefetchHelper::IsPrefetching(render_frame)) {
+     new MediaLoadDeferrer(render_frame, web_frame->View(), std::move(closure));
+     return true;

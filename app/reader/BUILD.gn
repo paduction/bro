@@ -1,0 +1,14 @@
+# The reading mode's scripts as one C++ header, run in pages by
+# //bro/browser/ui:reader_mode: Readability (Mozilla, Apache 2.0, the copy
+# Chromium ships with its own changes) and Bro's reader.js.
+action("scripts") {
+  script = "embed.py"
+  sources = [
+    "//third_party/readability/modded_src/Readability-readerable.js",
+    "//third_party/readability/modded_src/Readability.js",
+    "reader.js",
+  ]
+  outputs = [ "$target_gen_dir/reader_scripts.h" ]
+  args = [ rebase_path(outputs[0], root_build_dir) ] +
+         rebase_path(sources, root_build_dir)
+}

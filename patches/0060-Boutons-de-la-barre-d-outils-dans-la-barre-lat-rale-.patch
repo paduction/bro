@@ -1,0 +1,108 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Bro <contact@browith.me>
+Date: Tue, 10 Nov 2026 17:45:17 +0100
+Subject: [PATCH] =?UTF-8?q?Boutons=20de=20la=20barre=20d'outils=20dans=20l?=
+ =?UTF-8?q?a=20barre=20lat=C3=A9rale=20:=20survol=20en=20carr=C3=A9=20arro?=
+ =?UTF-8?q?ndi=20=C3=A0=207=20px=20;=20fen=C3=AAtre=20PiP=20:=20plus=20de?=
+ =?UTF-8?q?=20trait=20de=20progression=20permanent=20au=20bas=20de=20la=20?=
+ =?UTF-8?q?vid=C3=A9o?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+
+diff --git a/chrome/browser/ui/views/overlay/video_overlay_window_views.cc b/chrome/browser/ui/views/overlay/video_overlay_window_views.cc
+index 64d01a358d410..b0a8923dd03fa 100644
+--- a/chrome/browser/ui/views/overlay/video_overlay_window_views.cc
++++ b/chrome/browser/ui/views/overlay/video_overlay_window_views.cc
+@@ -1499,8 +1499,6 @@ void VideoOverlayWindowViews::SetUpViews() {
+       &VideoOverlayWindowViews::BroDockHover, base::Unretained(this));
+   auto bro_controls = std::make_unique<bro::PipControls>(
+       controller_->GetWebContents(), std::move(bro_actions));
+-  bro_progress_line_ =
+-      AddChildView(&view_holder_, bro_controls->CreateProgressLine());
+ 
+   controls_container_view_ =
+       AddChildView(&view_holder_, std::move(controls_container_view));
+@@ -1796,11 +1794,8 @@ void VideoOverlayWindowViews::OnUpdateControlsBounds() {
+   UpdateResizeHandleBounds(quadrant);
+ #endif
+ 
+-  // Bro's controls cover the window (Chromium's are hidden), its progress
+-  // line the bottom edge.
++  // Bro's controls cover the window (Chromium's are hidden).
+   bro_controls_->SetBoundsRect(gfx::Rect(GetBounds().size()));
+-  bro_progress_line_->SetBounds(0, GetBounds().height() - 3,
+-                                GetBounds().width(), 3);
+   bro_controls_->SetHasNextTrack(show_next_track_button_ ||
+                                  show_next_slide_button_);
+   if (bro_audio_mode_ || bro_large_display_ != display::kInvalidDisplayId ||
+@@ -2357,7 +2352,6 @@ void VideoOverlayWindowViews::BroAttach() {
+   // their hover.
+   controls_scrim_view_->SetVisible(false);
+   controls_bottom_scrim_view_->SetVisible(false);
+-  bro_progress_line_->SetVisible(false);
+   window_background_view_->SetVisible(!bro_audio_mode_);
+   video_view_->SetVisible(!bro_audio_mode_);
+   force_controls_visible_ = true;
+@@ -2378,7 +2372,6 @@ void VideoOverlayWindowViews::BroDetach() {
+       ->BroSetHasShadow(true);
+ #endif
+   controls_scrim_view_->SetVisible(true);
+-  bro_progress_line_->SetVisible(true);
+   window_background_view_->SetVisible(true);
+   video_view_->SetVisible(!bro_audio_mode_);
+   if (bro_audio_mode_) {
+diff --git a/chrome/browser/ui/views/overlay/video_overlay_window_views.h b/chrome/browser/ui/views/overlay/video_overlay_window_views.h
+index d7b09d108998a..6658a7904c2f6 100644
+--- a/chrome/browser/ui/views/overlay/video_overlay_window_views.h
++++ b/chrome/browser/ui/views/overlay/video_overlay_window_views.h
+@@ -521,10 +521,8 @@ class VideoOverlayWindowViews : public content::VideoOverlayWindow,
+   raw_ptr<CloseImageButton> close_controls_view_ = nullptr;
+   raw_ptr<OverlayWindowMinimizeButton> minimize_button_ = nullptr;
+   raw_ptr<OverlayWindowBackToTabButton> back_to_tab_button_ = nullptr;
+-  // Bro: its controls, in place of Chromium's (bro/browser/ui/pip_controls.h),
+-  // and the progress line along the bottom edge, shown without them.
++  // Bro: its controls, in place of Chromium's (bro/browser/ui/pip_controls.h).
+   raw_ptr<bro::PipControls> bro_controls_ = nullptr;
+-  raw_ptr<views::View> bro_progress_line_ = nullptr;
+   bool bro_audio_mode_ = false;
+   gfx::Size bro_video_size_;
+   int64_t bro_large_display_ = display::kInvalidDisplayId;
+diff --git a/chrome/browser/ui/views/toolbar/BUILD.gn b/chrome/browser/ui/views/toolbar/BUILD.gn
+index 211453abc0698..24e2b4d12e461 100644
+--- a/chrome/browser/ui/views/toolbar/BUILD.gn
++++ b/chrome/browser/ui/views/toolbar/BUILD.gn
+@@ -230,6 +230,7 @@ source_set("impl") {
+   deps = [
+     ":toolbar",
+     "//base:i18n",
++    "//bro/browser/ui:sidebar_state",
+     "//build:branding_buildflags",
+     "//cc/paint",
+     "//chrome/app:branded_strings",
+diff --git a/chrome/browser/ui/views/toolbar/toolbar_button.cc b/chrome/browser/ui/views/toolbar/toolbar_button.cc
+index 5b68946051efe..feca763278dd9 100644
+--- a/chrome/browser/ui/views/toolbar/toolbar_button.cc
++++ b/chrome/browser/ui/views/toolbar/toolbar_button.cc
+@@ -15,6 +15,7 @@
+ #include "base/memory/raw_ptr.h"
+ #include "base/task/single_thread_task_runner.h"
+ #include "build/build_config.h"
++#include "bro/browser/ui/sidebar_state.h"
+ #include "chrome/browser/themes/theme_properties.h"
+ #include "chrome/browser/themes/theme_service.h"
+ #include "chrome/browser/themes/theme_service_factory.h"
+@@ -165,6 +166,12 @@ void ToolbarButton::ClearHighlight() {
+ }
+ 
+ int ToolbarButton::GetRoundedCornerRadius() const {
++  // Bro: in the sidebar, the design system's icon buttons, not circles.
++  for (const views::View* view = this; view; view = view->parent()) {
++    if (bro::IsToolbarInSidebar(view)) {
++      return bro::tokens::kRadiusRow;
++    }
++  }
+   return ChromeLayoutProvider::Get()->GetCornerRadiusMetric(
+       views::Emphasis::kMaximum, GetTargetSize());
+ }

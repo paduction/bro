@@ -1,0 +1,299 @@
+#include "bro/browser/spaces/spaces_prefs.h"
+
+#include "bro/browser/spaces/archive.h"
+#include "bro/browser/spaces/favorites.h"
+#include "bro/browser/spaces/layouts.h"
+#include "bro/browser/spaces/link_rules.h"
+#include "bro/browser/boosts/boost_rules.h"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+
+#include "base/strings/string_number_conversions.h"
+#include "base/strings/utf_string_conversions.h"
+#include "base/uuid.h"
+#include "base/values.h"
+#include "bro/browser/shortcuts/shortcuts_prefs.h"
+#include "bro/browser/ui/bro_strings.h"
+#include "components/pref_registry/pref_registry_syncable.h"
+#include "components/prefs/pref_service.h"
+#include "components/prefs/scoped_user_pref_update.h"
+
+namespace bro::spaces {
+
+namespace {
+
+constexpr int kPersoHue = 295;
+constexpr int kTravailHue = 259;
+// Hues proposed for new Spaces, in order (of kSpaceHues): green, orange,
+// amber, pink, azure, red.
+constexpr int kNewSpaceHues[] = {151, 43, 79, 331, 223, 7};
+
+Space Make(std::string name, int hue) {
+  return Space{base::Uuid::GenerateRandomV4().AsLowercaseString(),
+               std::move(name), hue, {}};
+}
+
+uint8_t ToSrgbByte(double linear) {
+  linear = std::clamp(linear, 0.0, 1.0);
+  const double srgb = linear <= 0.0031308
+                          ? 12.92 * linear
+                          : 1.055 * std::pow(linear, 1 / 2.4) - 0.055;
+  return static_cast<uint8_t>(std::lround(255 * srgb));
+}
+
+}  // namespace
+
+void RegisterProfilePrefs(user_prefs::PrefRegistrySyncable* registry) {
+  registry->RegisterListPref(kSpacesPref);
+  registry->RegisterDictionaryPref(kAdblockTodayPref);
+  registry->RegisterBooleanPref(kOnboardingDonePref, false);
+  registry->RegisterIntegerPref(kNewsSeenPref, 0);
+  registry->RegisterBooleanPref(kCheckForUpdatesPref, true);
+  registry->RegisterBooleanPref(kExtensionsRowPref, true);
+  registry->RegisterBooleanPref(kPageToolbarPref, true);
+  registry->RegisterDictionaryPref(kDevModeSitesPref);
+  registry->RegisterBooleanPref(kPipDockedPref, false);
+  registry->RegisterBooleanPref(kSpaceHuesSpacedPref, false);
+  registry->RegisterBooleanPref(kSignInsSharedPref, false);
+  registry->RegisterListPref(kPartitionsToMergePref);
+  registry->RegisterBooleanPref(kExtensionsAllPinnedPref, false);
+  registry->RegisterBooleanPref(kSidebarHiddenPref, false);
+  registry->RegisterBooleanPref(kWebKitSitesPref, true);
+  registry->RegisterDictionaryPref(kWebKitChoicesPref);
+  registry->RegisterListPref(kWebKitDeclinedPref);
+  registry->RegisterBooleanPref(kAiFileNamesPref, false);
+  registry->RegisterBooleanPref(kAiLinkPreviewPref, false);
+  registry->RegisterBooleanPref(kAiShortTitlesPref, false);
+  registry->RegisterBooleanPref(kPageWatchPref, true);
+  registry->RegisterListPref(kPageWatchesPref);
+  registry->RegisterBooleanPref(kInstantLinksPref, true);
+  registry->RegisterStringPref(kAppIconPref, std::string());
+  registry->RegisterStringPref(kInviteCodePref, std::string());
+  registry->RegisterIntegerPref(kInviteCountPref, 0);
+  registry->RegisterTimePref(kInviteInstalledPref, base::Time());
+  registry->RegisterStringPref(kInviteFromPref, std::string());
+  registry->RegisterStringPref(kInviteToTellPref, std::string());
+  registry->RegisterIntegerPref(kInviteNewsPref, 0);
+  registry->RegisterIntegerPref(kAppearancePref, 0);
+  registry->RegisterBooleanPref(kTipsEnabledPref, true);
+  registry->RegisterListPref(kTipsSeenPref);
+  registry->RegisterTimePref(kTipsLastPref, base::Time());
+  registry->RegisterTimePref(kDownloadsClearedPref, base::Time());
+  registry->RegisterListPref(kCapturesPref);
+  registry->RegisterDictionaryPref(kReaderPref);
+  registry->RegisterDictionaryPref(boosts::kBoostsPref);
+  registry->RegisterBooleanPref(kSyncEnabledPref, true);
+  registry->RegisterBooleanPref(kMcpEnabledPref, false);
+  registry->RegisterBooleanPref(kMcpActionsPref, false);
+  registry->RegisterBooleanPref(kMcpControlPref, false);
+  registry->RegisterBooleanPref(kCookieAutoAcceptPref, false);
+  registry->RegisterBooleanPref(kCookieAutoAcceptAskedPref, false);
+  registry->RegisterStringPref(kAdblockUserFiltersPref, std::string());
+  registry->RegisterDictionaryPref(kSyncSettingsPref);
+  RegisterFavoritesPrefs(registry);
+  RegisterArchivePrefs(registry);
+  RegisterLinkRulesPrefs(registry);
+  RegisterLayoutsPrefs(registry);
+  shortcuts::RegisterShortcutsPrefs(registry);
+}
+
+std::vector<Space> LoadSpaces(PrefService* prefs) {
+  std::vector<Space> spaces;
+  for (const base::Value& item : prefs->GetList(kSpacesPref)) {
+    const base::DictValue* dict = item.GetIfDict();
+    if (!dict) {
+      continue;
+    }
+    const std::string* id = dict->FindString("id");
+    const std::string* name = dict->FindString("name");
+    if (!id || !name) {
+      continue;
+    }
+    const std::string* icon = dict->FindString("icon");
+    const std::string* partition = dict->FindString("partition");
+    const std::string* search = dict->FindString("search");
+    spaces.push_back({*id, *name, dict->FindInt("hue").value_or(kPersoHue),
+                      PinnedTreeFromValue(dict->FindList("pinned")),
+                      icon ? *icon : std::string(),
+                      partition ? *partition : std::string(),
+                      std::clamp(dict->FindInt("intensity").value_or(kTintNormal),
+                                 kTintSoft, kTintVivid),
+                      search ? *search : std::string(),
+                      dict->FindBool("own_favorites").value_or(false),
+                      dict->FindInt("theme").value_or(0)});
+  }
+  if (spaces.empty()) {
+    // In the browser's language: they are the user's to rename.
+    spaces = {Make(base::UTF16ToUTF8(Tr(u"Perso")), kPersoHue),
+              Make(base::UTF16ToUTF8(Tr(u"Travail")), kTravailHue)};
+    SaveSpaces(prefs, spaces);
+  } else if (!prefs->GetBoolean(kSpaceHuesSpacedPref)) {
+    // Once: the colors chosen among the former dots go to the nearest of
+    // today's (the neutrals stay).
+    bool moved = false;
+    for (Space& space : spaces) {
+      if (space.hue >= 0 && space.hue < 360) {
+        const int nearest = NearestSpaceHue(space.hue);
+        moved |= nearest != space.hue;
+        space.hue = nearest;
+      }
+    }
+    if (moved) {
+      SaveSpaces(prefs, spaces);
+    }
+  }
+  prefs->SetBoolean(kSpaceHuesSpacedPref, true);
+  {
+    // Every Space shares the profile's sign-ins (one sign-in for all, kept
+    // as it is): a Space with its own (from before, an import, or another
+    // device's sync) joins them, its cookies at the next window
+    // (MergeSignIns).
+    ScopedListPrefUpdate to_merge(prefs, kPartitionsToMergePref);
+    bool moved = false;
+    for (Space& space : spaces) {
+      if (space.partition.empty()) {
+        continue;
+      }
+      if (!std::ranges::contains(*to_merge, base::Value(space.partition))) {
+        to_merge->Append(space.partition);
+      }
+      space.partition.clear();
+      moved = true;
+    }
+    if (moved) {
+      SaveSpaces(prefs, spaces);
+    }
+    prefs->SetBoolean(kSignInsSharedPref, true);
+  }
+  return spaces;
+}
+
+int NearestSpaceHue(int hue) {
+  int best = kSpaceHues[0];
+  int best_distance = 360;
+  for (int candidate : kSpaceHues) {
+    const int d = std::abs(candidate - hue) % 360;
+    const int distance = std::min(d, 360 - d);
+    if (distance < best_distance) {
+      best = candidate;
+      best_distance = distance;
+    }
+  }
+  return best;
+}
+
+void SaveSpaces(PrefService* prefs, const std::vector<Space>& spaces) {
+  ScopedListPrefUpdate update(prefs, kSpacesPref);
+  update->clear();
+  for (const Space& space : spaces) {
+    update->Append(base::DictValue()
+                       .Set("id", space.id)
+                       .Set("name", space.name)
+                       .Set("hue", space.hue)
+                       .Set("icon", space.icon)
+                       .Set("partition", space.partition)
+                       .Set("intensity", space.intensity)
+                       .Set("search", space.search)
+                       .Set("own_favorites", space.own_favorites)
+                       .Set("theme", space.theme)
+                       .Set("pinned", PinnedTreeToValue(space.pinned)));
+  }
+}
+
+Space MakeNewSpace(const std::vector<Space>& existing) {
+  std::vector<int> used;
+  for (const Space& space : existing) {
+    used.push_back(space.hue);
+  }
+  int hue = kNewSpaceHues[existing.size() % std::size(kNewSpaceHues)];
+  for (int candidate : kNewSpaceHues) {
+    if (!std::ranges::contains(used, candidate)) {
+      hue = candidate;
+      break;
+    }
+  }
+  // With the profile's sign-ins, as every Space, until the user separates it
+  // ("Connexions").
+  return Make("Space " + base::NumberToString(existing.size() + 1), hue);
+}
+
+int CompanionHue(int hue) {
+  // A neutral fades into the next darker one, black into graphite.
+  if (hue >= kNeutralGray) {
+    return hue == kNeutralGray ? kNeutralGraphite
+           : hue == kNeutralGraphite ? kNeutralBlack
+                                     : kNeutralGraphite;
+  }
+  hue = ((hue % 360) + 360) % 360;
+  // Yellows to greens lean back to orange; the rest turn 45° on.
+  if (hue >= 60 && hue < 140) {
+    return hue - 35;
+  }
+  return (hue + 45) % 360;
+}
+
+// Bit 0: set; 1–5: the strength; 6–14: how far the end's hue is from the
+// first; 15–19: its strength.
+SpaceTint SpaceTint::For(int hue, int intensity, int theme) {
+  // The three intensities (the design system's 10 % is the middle one).
+  static constexpr std::array<int, 3> kStrengths = {3, 10, 17};
+  SpaceTint tint;
+  tint.hue = hue;
+  const uint32_t bits = static_cast<uint32_t>(theme);
+  if (bits & 1) {
+    tint.strength = (bits >> 1) & 0x1F;
+    tint.end_strength = (bits >> 15) & 0x1F;
+  } else {
+    tint.strength = tint.end_strength =
+        kStrengths[std::clamp(intensity, kTintSoft, kTintVivid)];
+  }
+  tint.end_hue = bits & 1 && hue < kNeutralGray
+                     ? (hue + static_cast<int>((bits >> 6) & 0x1FF)) % 360
+                     : CompanionHue(hue);
+  return tint;
+}
+
+int SpaceTint::theme() const {
+  const int turn = ((end_hue - hue) % 360 + 360) % 360;
+  return static_cast<int>(
+      1u | static_cast<uint32_t>(std::clamp(strength, 0, kMaxStrength)) << 1 |
+      static_cast<uint32_t>(turn) << 6 |
+      static_cast<uint32_t>(std::clamp(end_strength, 0, kMaxStrength)) << 15);
+}
+
+int SpaceTint::intensity() const {
+  return strength < 7 ? kTintSoft : strength < 14 ? kTintNormal : kTintVivid;
+}
+
+base::span<const TintPreset> TintPresets() {
+  static constexpr TintPreset kPresets[] = {
+      {u"Crépuscule", {295, 22, 5, 24}}, {u"Océan", {262, 22, 190, 18}},
+      {u"Forêt", {165, 18, 112, 20}},    {u"Pêche", {52, 20, 5, 22}},
+      {u"Bonbon", {340, 20, 285, 24}},
+  };
+  return kPresets;
+}
+
+SkColor AccentColor(int hue) {
+  // OKLCH → OKLab → linear sRGB (Björn Ottosson's matrices).
+  double kL = 0.62;
+  double kC = 0.17;
+  if (hue >= kNeutralGray) {
+    kL = hue == kNeutralGray ? 0.62 : hue == kNeutralGraphite ? 0.45 : 0.3;
+    kC = 0;
+  }
+  const double radians = hue * M_PI / 180;
+  const double a = kC * std::cos(radians);
+  const double b = kC * std::sin(radians);
+  const double l = std::pow(kL + 0.3963377774 * a + 0.2158037573 * b, 3);
+  const double m = std::pow(kL - 0.1055613458 * a - 0.0638541728 * b, 3);
+  const double s = std::pow(kL - 0.0894841775 * a - 1.2914855480 * b, 3);
+  return SkColorSetRGB(
+      ToSrgbByte(4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s),
+      ToSrgbByte(-1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s),
+      ToSrgbByte(-0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s));
+}
+
+}  // namespace bro::spaces

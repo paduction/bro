@@ -1,0 +1,25 @@
+module bro.boosts.mojom;
+
+// What a Boost changes in a document (bro::boosts::Boost, made into CSS by the
+// browser).
+struct DocumentBoost {
+  // A user style sheet, or empty.
+  string css;
+  // Shown dark: the site's own dark theme, else darkened by Blink.
+  bool dark;
+  // The text's size, in percent.
+  uint32 text_percent;
+};
+
+// In every frame, called by the browser only.
+interface BoostAgent {
+  // Must be called just before the navigation commits: the document is shown
+  // that way from its start.
+  SetForNextDocument(DocumentBoost boost);
+  // The same for the document there now.
+  Update(DocumentBoost boost);
+  // Runs `script` (Bro's own, boost_zap_script.h) in the isolated world
+  // `world_id`, never the page's; gives the text its promise ends with, or
+  // nothing.
+  RunZapScript(int32 world_id, string script) => (string? result);
+};

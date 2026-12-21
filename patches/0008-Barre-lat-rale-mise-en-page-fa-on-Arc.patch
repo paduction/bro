@@ -1,0 +1,263 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Bro <contact@browith.me>
+Date: Sun, 25 Oct 2026 16:48:57 +0100
+Subject: [PATCH] =?UTF-8?q?Barre=20lat=C3=A9rale=20:=20mise=20en=20page=20?=
+ =?UTF-8?q?fa=C3=A7on=20Arc?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+L'en-tête Bro (//bro/browser/ui:sidebar) remplace le haut de la barre
+d'onglets verticale. Précédent/Suivant/Recharger et la barre d'adresse de
+la barre d'outils y sont déplacés (mêmes objets, donc Cmd+L, suggestions et
+permissions fonctionnent) ; la barre d'outils n'a alors plus de place.
+Largeur 200–360 px (256 par défaut), repliée à 76 px pour les feux.
+
+diff --git a/chrome/browser/ui/tabs/vertical_tab_strip_state.h b/chrome/browser/ui/tabs/vertical_tab_strip_state.h
+index 1cc98a4df8a6f..3e71dcc98a5aa 100644
+--- a/chrome/browser/ui/tabs/vertical_tab_strip_state.h
++++ b/chrome/browser/ui/tabs/vertical_tab_strip_state.h
+@@ -7,14 +7,17 @@
+ 
+ namespace tabs {
+ 
+-inline constexpr int kVerticalTabStripDefaultUncollapsedWidth = 240;
++// Bro: design system default sidebar width.
++inline constexpr int kVerticalTabStripDefaultUncollapsedWidth = 256;
+ // TODO(crbug.com/465833741): Replace constant with derived value based on
+ // caption buttons.
+-inline constexpr int kVerticalTabStripUncollapsedMinWidth = 126;
++// Bro: sidebar width range from the design system (200–360 px).
++inline constexpr int kVerticalTabStripUncollapsedMinWidth = 200;
+ // TODO(crbug.com/465832180): Replace constant based width final max width for
+ // view.
+-inline constexpr int kVerticalTabStripUncollapsedMaxWidth = 400;
+-inline constexpr int kVerticalTabStripCollapsedWidth = 56;
++inline constexpr int kVerticalTabStripUncollapsedMaxWidth = 360;
++// Bro: wide enough for the macOS traffic lights (12 + 62 px on macOS 26).
++inline constexpr int kVerticalTabStripCollapsedWidth = 76;
+ // TODO(crbug.com/465833741): Determine snapping behavior.
+ inline constexpr int kVerticalTabStripCollapseSnapWidth =
+     (kVerticalTabStripUncollapsedMinWidth + kVerticalTabStripCollapsedWidth) /
+diff --git a/chrome/browser/ui/views/frame/BUILD.gn b/chrome/browser/ui/views/frame/BUILD.gn
+index 70eb3d5ac8ebd..638a2d77f2250 100644
+--- a/chrome/browser/ui/views/frame/BUILD.gn
++++ b/chrome/browser/ui/views/frame/BUILD.gn
+@@ -546,6 +546,7 @@ source_set("vertical_tab_strip_region_view") {
+     "//ui/views",
+   ]
+   deps = [
++    "//bro/browser/ui:sidebar",
+     ":browser_view_header",
+     ":custom_corners_background",
+     ":frame",
+@@ -753,6 +754,7 @@ source_set("browser_view") {
+   sources = [ "browser_view.cc" ]
+   public_deps = [ ":browser_view_header" ]
+   deps = [
++    "//bro/browser/ui:sidebar",
+     ":app_menu_button",
+     ":browser_frame_view",
+     ":browser_native_widget",
+@@ -2921,6 +2923,7 @@ source_set("browser_view_layout_delegate_impl") {
+     ":browser_view_layout",
+     ":browser_widget",
+     ":glass_frame_service",
++    "//bro/browser/ui:sidebar_state",
+     "//build:buildflag_header_h",
+     "//chrome/browser/profiles:profile",
+     "//chrome/browser/ui/animation",
+@@ -3035,6 +3038,7 @@ source_set("browser_view_tabbed_layout_impl") {
+     ":vertical_tab_strip_background_blur_backdrop",
+     ":vertical_tab_strip_region_view",
+     "//base",
++    "//bro/browser/ui:sidebar_state",
+     "//build:buildflag_header_h",
+     "//chrome/browser/ui:layout_constants",
+     "//chrome/browser/ui:ui_features",
+diff --git a/chrome/browser/ui/views/frame/browser_view.cc b/chrome/browser/ui/views/frame/browser_view.cc
+index bac0151e6196b..409fe39451db4 100644
+--- a/chrome/browser/ui/views/frame/browser_view.cc
++++ b/chrome/browser/ui/views/frame/browser_view.cc
+@@ -4,6 +4,8 @@
+ 
+ #include "chrome/browser/ui/views/frame/browser_view.h"
+ 
++#include "bro/browser/ui/sidebar_view.h"
++
+ #include <stdint.h>
+ 
+ #include <algorithm>
+@@ -5133,6 +5135,13 @@ void BrowserView::AddedToWidget() {
+ 
+   toolbar_->Init();
+ 
++  // Bro: move back/forward/reload and the location bar into the sidebar.
++  if (vertical_tab_strip_region_view_ &&
++      vertical_tab_strip_region_view_->bro_sidebar()) {
++    vertical_tab_strip_region_view_->bro_sidebar()->OnToolbarInitialized(
++        toolbar_);
++  }
++
+   if (omnibox::IsWebUIOmniboxInBrowserViewEnabled()) {
+     // When the WebUI Omnibox is embedded directly in the `BrowserView` (instead
+     // of being a separate popup widget), the popup view needs a reference to
+diff --git a/chrome/browser/ui/views/frame/layout/browser_view_layout_delegate_impl.cc b/chrome/browser/ui/views/frame/layout/browser_view_layout_delegate_impl.cc
+index 301e617b1026c..5fcfee7fff801 100644
+--- a/chrome/browser/ui/views/frame/layout/browser_view_layout_delegate_impl.cc
++++ b/chrome/browser/ui/views/frame/layout/browser_view_layout_delegate_impl.cc
+@@ -4,6 +4,8 @@
+ 
+ #include "chrome/browser/ui/views/frame/layout/browser_view_layout_delegate_impl.h"
+ 
++#include "bro/browser/ui/sidebar_state.h"
++
+ #include "base/callback_list.h"
+ #include "base/feature_list.h"
+ #include "build/build_config.h"
+@@ -145,7 +147,9 @@ views::LayoutAlignment BrowserViewLayoutDelegateImpl::GetWindowTitleAlignment()
+ }
+ 
+ bool BrowserViewLayoutDelegateImpl::IsToolbarVisible() const {
+-  return browser_view_->IsToolbarVisible();
++  // Bro: the toolbar's controls live in the sidebar; give it no space.
++  return browser_view_->IsToolbarVisible() &&
++         !bro::IsToolbarInSidebar(&*browser_view_);
+ }
+ 
+ bool BrowserViewLayoutDelegateImpl::IsBookmarkBarVisible() const {
+diff --git a/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.cc b/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.cc
+index 87b2cca2a37cf..923c2e099ef33 100644
+--- a/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.cc
++++ b/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.cc
+@@ -4,6 +4,8 @@
+ 
+ #include "chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.h"
+ 
++#include "bro/browser/ui/sidebar_state.h"
++
+ #include <algorithm>
+ #include <memory>
+ #include <optional>
+@@ -775,6 +777,12 @@ int BrowserViewTabbedLayoutImpl::GetCollapsedVerticalTabStripRelativeTop()
+   const int exclusion_height =
+       base::ClampCeil(params.leading_exclusion.ContentWithPadding().height());
+ 
++  // Bro: the sidebar header holds the window controls, so the collapsed
++  // sidebar starts at the very top too.
++  if (bro::IsToolbarInSidebar(views().vertical_tab_strip_region_view)) {
++    return 0;
++  }
++
+   // Try to align with toolbar. But if it's not visible, then don't.
+   if (!delegate().IsToolbarVisible()) {
+     return exclusion_height;
+diff --git a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
+index 6aab2644ff83c..d4bd73ece9e0c 100644
+--- a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
++++ b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
+@@ -4,6 +4,8 @@
+ 
+ #include "chrome/browser/ui/views/frame/vertical_tab_strip_region_view.h"
+ 
++#include "bro/browser/ui/sidebar_view.h"
++
+ #include <algorithm>
+ #include <optional>
+ #include <utility>
+@@ -141,6 +143,11 @@ VerticalTabStripRegionView::VerticalTabStripRegionView(
+   top_button_container_ =
+       AddChildView(std::make_unique<VerticalTabStripTopContainer>(
+           state_controller_, root_action_item, browser_view->browser()));
++  // Bro: our sidebar takes the place of the top container and of Chromium's
++  // tab list. Both stay alive, hidden: some bubbles anchor to the former, and
++  // drag and drop and focus still rely on the latter.
++  bro_sidebar_ = AddChildView(std::make_unique<bro::SidebarView>(
++      browser_view, state_controller_, this));
+ 
+   auto content_area_view = std::make_unique<views::FlexLayoutView>();
+   content_area_view->SetOrientation(views::LayoutOrientation::kVertical);
+@@ -172,6 +179,8 @@ VerticalTabStripRegionView::VerticalTabStripRegionView(
+   top_button_separator->SetColorId(kColorTabDividerFrameActive);
+   top_button_separator->SetInactiveColorId(kColorTabDividerFrameInactive);
+   top_button_separator_ = top_button_separator;
++  // Bro: no rule between the address field and the tabs (design system).
++  top_button_separator->SetVisible(false);
+ 
+   bottom_button_container_ = content_area_view_->AddChildView(
+       std::make_unique<VerticalTabStripBottomContainer>(
+@@ -314,6 +323,12 @@ bool VerticalTabStripRegionView::IsPositionInWindowCaption(
+     return false;
+   }
+ 
++  if (IsHitInView(bro_sidebar_, point)) {
++    gfx::Point point_in_child = point;
++    views::View::ConvertPointToTarget(this, bro_sidebar_, &point_in_child);
++    return bro_sidebar_->IsPositionInWindowCaption(point_in_child);
++  }
++
+   if (IsHitInView(top_button_container_, point)) {
+     gfx::Point point_in_child = point;
+     views::View::ConvertPointToTarget(this, top_button_container_,
+@@ -369,6 +384,7 @@ void VerticalTabStripRegionView::SetToolbarHeightForLayout(int toolbar_height) {
+ void VerticalTabStripRegionView::SetCaptionButtonWidthForLayout(
+     int caption_button_width) {
+   top_button_container_->SetCaptionButtonWidthForLayout(caption_button_width);
++  bro_sidebar_->SetCaptionButtonWidth(caption_button_width);
+ }
+ 
+ void VerticalTabStripRegionView::SetIsExitingExpandOnHoverForLayout(
+@@ -465,6 +481,20 @@ views::ProposedLayout VerticalTabStripRegionView::CalculateProposedLayout(
+   // There's a bit of padding at the bottom of the tabstrip.
+   available.Inset(gfx::Insets::TLBR(0, 0, vertical_padding, 0));
+ 
++  // Bro: the sidebar fills the region; Chromium's own content is hidden.
++  if (bro_sidebar_) {
++    layout.child_layouts.push_back({.child_view = bro_sidebar_.get(),
++                                    .visible = true,
++                                    .bounds = gfx::Rect(layout.host_size)});
++    layout.child_layouts.push_back({.child_view = top_button_container_.get(),
++                                    .visible = false,
++                                    .bounds = gfx::Rect()});
++    layout.child_layouts.push_back({.child_view = content_area_view_.get(),
++                                    .visible = false,
++                                    .bounds = gfx::Rect()});
++    return layout;
++  }
++
+   // Lay out the top button container.
+   layout.child_layouts.push_back(
+       {.child_view = top_button_container_.get(),
+diff --git a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.h b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.h
+index 6abb5907caa39..7fd2a95a6811a 100644
+--- a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.h
++++ b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.h
+@@ -36,6 +36,10 @@
+ 
+ class BrowserView;
+ class VerticalTabStripTopContainer;
++
++namespace bro {
++class SidebarView;
++}
+ class VerticalTabStripBottomContainer;
+ class VerticalTabStripFocusSwipeController;
+ class ShadowFrameView;
+@@ -73,6 +77,9 @@ class VerticalTabStripRegionView final
+       delete;
+   ~VerticalTabStripRegionView() override;
+ 
++  // Bro's sidebar, which replaces the top container and the tab list.
++  bro::SidebarView* bro_sidebar() { return bro_sidebar_; }
++
+   VerticalTabStripTopContainer* GetTopContainer() {
+     return top_button_container_;
+   }
+@@ -229,6 +236,7 @@ class VerticalTabStripRegionView final
+ 
+   raw_ptr<views::View> content_area_view_ = nullptr;
+   raw_ptr<VerticalTabStripTopContainer> top_button_container_ = nullptr;
++  raw_ptr<bro::SidebarView> bro_sidebar_ = nullptr;
+   raw_ptr<views::Separator> top_button_separator_ = nullptr;
+   raw_ptr<VerticalTabStripBottomContainer> bottom_button_container_ = nullptr;
+   raw_ptr<views::View> gemini_button_ = nullptr;

@@ -1,0 +1,35 @@
+module bro.adblock.mojom;
+
+import "mojo/public/mojom/base/big_buffer.mojom";
+import "mojo/public/mojom/base/shared_memory.mojom";
+import "sandbox/policy/mojom/sandbox.mojom";
+
+// A filter list's text (EasyList…), as downloaded.
+struct FilterList {
+  mojo_base.mojom.BigBuffer text;
+  // Whether what it blocks counts as trackers (EasyPrivacy) or as ads.
+  bool trackers;
+};
+
+// bro::adblock::CompiledFilters.
+struct CompiledRules {
+  mojo_base.mojom.BigBuffer network;
+  mojo_base.mojom.BigBuffer cosmetic;
+  uint32 understood;
+  array<uint32> rejected_lines;
+};
+
+// Compiles filter lists in a sandboxed utility process: their text comes
+// from the network. Called by the browser, which checks what it gets.
+[ServiceSandbox=sandbox.mojom.Sandbox.kService]
+interface FilterCompiler {
+  CompileLists(array<FilterList> lists) => (CompiledRules rules);
+  CompileUserFilters(mojo_base.mojom.BigBuffer text) => (CompiledRules rules);
+};
+
+// In every renderer: the cosmetic rules the documents loaded from now on
+// use. Without `lists`, those shipped in the app; `user` has the user's own.
+interface CosmeticRulesReceiver {
+  SetCosmeticRules(mojo_base.mojom.ReadOnlySharedMemoryRegion? lists,
+                   mojo_base.mojom.ReadOnlySharedMemoryRegion? user);
+};

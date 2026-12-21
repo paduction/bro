@@ -1,0 +1,193 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Bro <contact@browith.me>
+Date: Wed, 28 Oct 2026 17:45:23 +0100
+Subject: [PATCH] =?UTF-8?q?Mode=20focus=20:=20barre=20lat=C3=A9rale=20cach?=
+ =?UTF-8?q?=C3=A9e,=20notifications=20retenues,=20sites=20distrayants=20bl?=
+ =?UTF-8?q?oqu=C3=A9s,=20=E2=8C=83=E2=87=A7F?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+
+diff --git a/chrome/app/chrome_command_ids.h b/chrome/app/chrome_command_ids.h
+index 30f45f716ff53..2bab45a25fdfa 100644
+--- a/chrome/app/chrome_command_ids.h
++++ b/chrome/app/chrome_command_ids.h
+@@ -104,7 +104,8 @@
+ #define IDC_BRO_LAYOUTS                 34830
+ #define IDC_BRO_LAYOUT_1                34831
+ #define IDC_BRO_LAYOUT_9                34839
+-#define IDC_BRO_LAST                    34839
++#define IDC_BRO_FOCUS                   34840
++#define IDC_BRO_LAST                    34840
+ #define IDC_TOGGLE_VERTICAL_TABS        34058
+ #define IDC_VERTICAL_TABS_SEND_FEEDBACK 34059
+ #define IDC_TOGGLE_VERTICAL_TABS_EXPAND_ON_HOVER 34060
+diff --git a/chrome/browser/BUILD.gn b/chrome/browser/BUILD.gn
+index 783cf1db3fd2c..61ed5da83c259 100644
+--- a/chrome/browser/BUILD.gn
++++ b/chrome/browser/BUILD.gn
+@@ -1046,6 +1046,7 @@ source_set("core") {
+     ":active_use_util",
+     ":after_startup_task_utils",
+     "//bro/browser/adblock",
++    "//bro/browser/focus",
+     "//bro/browser/privacy:link_cleaner",
+     ":bad_message",
+     ":browser_about_handler",
+diff --git a/chrome/browser/chrome_content_browser_client_navigation_throttles.cc b/chrome/browser/chrome_content_browser_client_navigation_throttles.cc
+index ff67d9b69d902..cd18a2ff2a50c 100644
+--- a/chrome/browser/chrome_content_browser_client_navigation_throttles.cc
++++ b/chrome/browser/chrome_content_browser_client_navigation_throttles.cc
+@@ -4,6 +4,8 @@
+ 
+ #include "chrome/browser/chrome_content_browser_client_navigation_throttles.h"
+ 
++#include "bro/browser/focus/focus_hooks.h"
++
+ #include "base/command_line.h"
+ #include "base/feature_list.h"
+ #include "build/build_config.h"
+@@ -308,6 +310,8 @@ void CreateAndAddChromeThrottlesForNavigation(
+     // should be cared by adding an attribute flag to
+     // NavigationThrottleRegistry::AddThrottle().
+     page_load_metrics::MetricsNavigationThrottle::CreateAndAdd(registry);
++    // Bro: distracting sites in focus mode.
++    bro::focus::MaybeAddNavigationThrottle(registry);
+ 
+     // Appends the X-Geo header to the navigation request if needed.
+     if (auto throttle =
+diff --git a/chrome/browser/notifications/BUILD.gn b/chrome/browser/notifications/BUILD.gn
+index e382933576deb..dc679cb8bcbbd 100644
+--- a/chrome/browser/notifications/BUILD.gn
++++ b/chrome/browser/notifications/BUILD.gn
+@@ -189,6 +189,7 @@ source_set("impl") {
+   public_deps = [ ":notifications" ]
+ 
+   deps = [
++    "//bro/browser/focus",
+     "//chrome/app:generated_resources",
+     "//chrome/browser:browser_features",
+     "//chrome/browser/content_settings:content_settings_factory",
+diff --git a/chrome/browser/notifications/notification_display_service_impl.cc b/chrome/browser/notifications/notification_display_service_impl.cc
+index 9713a64533be5..fc675b8870c1f 100644
+--- a/chrome/browser/notifications/notification_display_service_impl.cc
++++ b/chrome/browser/notifications/notification_display_service_impl.cc
+@@ -6,6 +6,7 @@
+ 
+ #include <utility>
+ 
++#include "bro/browser/focus/focus_hooks.h"
+ #include "base/functional/bind.h"
+ #include "base/functional/callback.h"
+ #include "base/logging.h"
+@@ -113,6 +114,9 @@ NotificationDisplayServiceImpl::NotificationDisplayServiceImpl(Profile* profile)
+                                screen_capture_blocker.get()));
+     notification_queue_.AddNotificationBlocker(
+         std::move(screen_capture_blocker));
++    // Bro: held while the focus mode works.
++    notification_queue_.AddNotificationBlocker(
++        bro::focus::CreateNotificationBlocker());
+ 
+ #if !BUILDFLAG(IS_CHROMEOS)
+     if (default_browser::IsDefaultBrowserFrameworkEnabled() &&
+diff --git a/chrome/browser/prefs/browser_prefs.cc b/chrome/browser/prefs/browser_prefs.cc
+index a2a8d4a7a3649..5a10fccc005a6 100644
+--- a/chrome/browser/prefs/browser_prefs.cc
++++ b/chrome/browser/prefs/browser_prefs.cc
+@@ -4,6 +4,7 @@
+ 
+ #include "chrome/browser/prefs/browser_prefs.h"
+ 
++#include "bro/browser/focus/focus_session.h"
+ #include "bro/browser/spaces/spaces_prefs.h"
+ 
+ #include <array>
+@@ -2113,8 +2114,9 @@ void RegisterLocalState(PrefRegistrySimple* registry) {
+ void RegisterProfilePrefs(user_prefs::PrefRegistrySyncable* registry,
+                           const std::string& locale) {
+   TRACE_EVENT0("browser", "chrome::RegisterProfilePrefs");
+-  // Bro: Spaces.
++  // Bro: Spaces, focus mode.
+   bro::spaces::RegisterProfilePrefs(registry);
++  bro::focus::RegisterFocusPrefs(registry);
+   // User prefs. Please keep this list alphabetized.
+   AccessibilityLabelsService::RegisterProfilePrefs(registry);
+   registry->RegisterBooleanPref(prefs::kRendererAccessibilityEnabled, true);
+diff --git a/chrome/browser/ui/cocoa/main_menu_builder.mm b/chrome/browser/ui/cocoa/main_menu_builder.mm
+index 9fb127e68f136..dc018771e4567 100644
+--- a/chrome/browser/ui/cocoa/main_menu_builder.mm
++++ b/chrome/browser/ui/cocoa/main_menu_builder.mm
+@@ -519,7 +519,7 @@
+   // clang-format on
+   nsapp.windowsMenu = item.submenu;
+   // Bro: its layouts (IDC_BRO_LAYOUTS, run by the window's sidebar), ⌃⌘L,
+-  // after "Nommer la fenêtre…".
++  // after "Nommer la fenêtre…", then its focus mode.
+   if (!is_pwa) {
+     NSMenuItem* layouts = [[NSMenuItem alloc]
+         initWithTitle:base::SysUTF16ToNSString(bro::Tr(u"Dispositions…"))
+@@ -530,6 +530,16 @@
+     layouts.tag = IDC_BRO_LAYOUTS;
+     const NSInteger name = [item.submenu indexOfItemWithTag:IDC_NAME_WINDOW];
+     [item.submenu insertItem:layouts atIndex:name >= 0 ? name + 1 : 3];
++    // Its focus mode (IDC_BRO_FOCUS), ⌃⇧F: starts or ends it.
++    NSMenuItem* focus = [[NSMenuItem alloc]
++        initWithTitle:base::SysUTF16ToNSString(bro::Tr(u"Mode focus"))
++               action:@selector(commandDispatch:)
++        keyEquivalent:@"f"];
++    focus.keyEquivalentModifierMask =
++        NSEventModifierFlagControl | NSEventModifierFlagShift;
++    focus.tag = IDC_BRO_FOCUS;
++    [item.submenu insertItem:focus
++                     atIndex:[item.submenu indexOfItem:layouts] + 1];
+   }
+ 
+   return item;
+diff --git a/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.cc b/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.cc
+index d2d32043e65ff..a2bca945b66fe 100644
+--- a/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.cc
++++ b/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.cc
+@@ -518,6 +518,12 @@ BrowserViewTabbedLayoutImpl::CalculateHorizontalLayout(
+     }
+   }
+ 
++  // Bro: the focus mode shows only the page.
++  if (bro::IsSidebarHidden(views().vertical_tab_strip_region_view)) {
++    min_vertical_tab_strip_width = 0;
++    preferred_vertical_tab_strip_width = 0;
++  }
++
+   // Get information about the toolbar-height side panel, if present.
+   int min_side_panel_width = 0;
+   int preferred_side_panel_width = 0;
+@@ -993,9 +999,10 @@ BrowserViewTabbedLayoutImpl::CalculateProposedLayout(
+             0, horizontal_layout.vertical_tab_strip_width, 0, 0));
+       }
+     }
+-    layout.AddChild(views().vertical_tab_strip_region_view,
+-                    vertical_tab_strip_bounds,
+-                    layout_data_->tab_strip_type == TabStripType::kVertical);
++    layout.AddChild(
++        views().vertical_tab_strip_region_view, vertical_tab_strip_bounds,
++        layout_data_->tab_strip_type == TabStripType::kVertical &&
++            !bro::IsSidebarHidden(views().vertical_tab_strip_region_view));
+   }
+ 
+   if (IsParentedTo(views().vertical_tab_strip_background_blur_backdrop,
+@@ -1306,9 +1313,12 @@ BrowserViewTabbedLayoutImpl::CalculateProposedLayout(
+       bro::IsToolbarInSidebar(views().vertical_tab_strip_region_view) &&
+       !is_fullscreen(layout_data_->window_state);
+   if (bro_web_zone) {
+-    contents_bounds.Inset(gfx::Insets::TLBR(bro::tokens::kWebZoneMargin, 0,
+-                                            bro::tokens::kWebZoneMargin,
+-                                            bro::tokens::kWebZoneMargin));
++    contents_bounds.Inset(gfx::Insets::TLBR(
++        bro::tokens::kWebZoneMargin,
++        bro::IsSidebarHidden(views().vertical_tab_strip_region_view)
++            ? bro::tokens::kWebZoneMargin
++            : 0,
++        bro::tokens::kWebZoneMargin, bro::tokens::kWebZoneMargin));
+   }
+   auto& contents_layout =
+       layout.AddChild(views().multi_contents_view, contents_bounds);

@@ -1,0 +1,49 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Bro <contact@browith.me>
+Date: Tue, 27 Oct 2026 16:47:34 +0100
+Subject: [PATCH] =?UTF-8?q?R=C3=A9glages=20:=20=C2=AB=20R=C3=A9glages=20de?=
+ =?UTF-8?q?=20Bro=E2=80=A6=20=C2=BB=20dans=20le=20menu=20Bro=20(=E2=8C=A5?=
+ =?UTF-8?q?=E2=8C=98,)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+
+diff --git a/chrome/app/chrome_command_ids.h b/chrome/app/chrome_command_ids.h
+index ed02072d05c9e..c1f7705bf8580 100644
+--- a/chrome/app/chrome_command_ids.h
++++ b/chrome/app/chrome_command_ids.h
+@@ -94,6 +94,7 @@
+ #define IDC_BRO_NEW_SPACE               34805
+ #define IDC_BRO_RESOURCES               34806
+ #define IDC_BRO_ONBOARDING              34807
++#define IDC_BRO_SETTINGS                34808
+ #define IDC_BRO_SEND_TO_SCREEN_1        34811
+ #define IDC_BRO_SEND_TO_SCREEN_9        34819
+ #define IDC_BRO_FULLSCREEN_ON_SCREEN_1  34821
+diff --git a/chrome/browser/ui/cocoa/main_menu_builder.mm b/chrome/browser/ui/cocoa/main_menu_builder.mm
+index 237c0f2ac79a1..9dda020a637c0 100644
+--- a/chrome/browser/ui/cocoa/main_menu_builder.mm
++++ b/chrome/browser/ui/cocoa/main_menu_builder.mm
+@@ -109,6 +109,21 @@
+ 
+   nsapp.servicesMenu = services_item.submenu;
+ 
++  // Bro: its own settings, after Chromium's (IDC_BRO_SETTINGS, run by the
++  // window's sidebar), ⌥⌘,.
++  if (!is_pwa) {
++    NSMenuItem* settings = [[NSMenuItem alloc]
++        initWithTitle:base::SysUTF16ToNSString(bro::Tr(u"Réglages de Bro…"))
++               action:@selector(commandDispatch:)
++        keyEquivalent:@","];
++    settings.keyEquivalentModifierMask =
++        NSEventModifierFlagCommand | NSEventModifierFlagOption;
++    settings.tag = IDC_BRO_SETTINGS;
++    const NSInteger options = [item.submenu indexOfItemWithTag:IDC_OPTIONS];
++    [item.submenu insertItem:settings
++                     atIndex:options >= 0 ? options + 1 : 2];
++  }
++
+   return item;
+ }
+ 

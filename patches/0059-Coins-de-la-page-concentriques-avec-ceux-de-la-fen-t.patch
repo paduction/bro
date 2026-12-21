@@ -1,0 +1,65 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Bro <contact@browith.me>
+Date: Tue, 10 Nov 2026 16:37:19 +0100
+Subject: [PATCH] =?UTF-8?q?Coins=20de=20la=20page=20concentriques=20avec?=
+ =?UTF-8?q?=20ceux=20de=20la=20fen=C3=AAtre=20(rayon=20de=20la=20fen=C3=AA?=
+ =?UTF-8?q?tre=20moins=20la=20marge)=20;=20plus=20de=20s=C3=A9parateur=20a?=
+ =?UTF-8?q?u-dessus=20de=20la=20page=20quand=20la=20barre=20d'outils=20est?=
+ =?UTF-8?q?=20dans=20la=20barre=20lat=C3=A9rale?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+
+diff --git a/chrome/browser/ui/views/frame/contents_container_outline.cc b/chrome/browser/ui/views/frame/contents_container_outline.cc
+index 36e8f1b9300fb..a6d7e807700e6 100644
+--- a/chrome/browser/ui/views/frame/contents_container_outline.cc
++++ b/chrome/browser/ui/views/frame/contents_container_outline.cc
+@@ -147,7 +147,7 @@ void ContentsContainerOutline::OnPaint(gfx::Canvas* canvas) {
+     gfx::RectF ring(GetLocalBounds());
+     ring.Inset(bro::kSplitRingThickness - thickness / 2.0f);
+     canvas->DrawRoundRect(
+-        ring, bro::tokens::kRadiusWebZone + thickness / 2.0f, flags);
++        ring, bro::tokens::WebZoneRadius() + thickness / 2.0f, flags);
+     return;
+   }
+ 
+diff --git a/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.cc b/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.cc
+index 386773ee92ac3..015121a659c98 100644
+--- a/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.cc
++++ b/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.cc
+@@ -1282,8 +1282,11 @@ BrowserViewTabbedLayoutImpl::CalculateProposedLayout(
+   // especially obvious in split view, where turning the separator off provides
+   // the required top padding.
+   const auto& separator_info = layout_data_->separator_info;
++  // Bro: no toolbar above the page to separate it from; the line would cross
++  // the web zone's rounded top corners.
+   views().multi_contents_view->SetShouldShowTopSeparator(
+-      separator_info.multi_contents_separator);
++      separator_info.multi_contents_separator &&
++      !bro::IsToolbarInSidebar(views().vertical_tab_strip_region_view));
+ 
+   // Updating the top, left and right insets for contents container view when
+   // in split view. This is dependent on a number of other browser states.
+@@ -1681,7 +1684,7 @@ void BrowserViewTabbedLayoutImpl::DoPostLayoutVisualAdjustments(
+   if (bro::IsToolbarInSidebar(views().vertical_tab_strip_region_view) &&
+       !is_fullscreen(layout_data_->window_state)) {
+     views().multi_contents_view->SetBackgroundRadii(
+-        gfx::RoundedCornersF(bro::tokens::kRadiusWebZone));
++        gfx::RoundedCornersF(bro::tokens::WebZoneRadius()));
+   }
+ 
+   // Want to cut the vertical tabstrip and its decorations out of the top
+diff --git a/chrome/browser/ui/views/frame/multi_contents_view.cc b/chrome/browser/ui/views/frame/multi_contents_view.cc
+index 7e0e725430d01..b296ea1174491 100644
+--- a/chrome/browser/ui/views/frame/multi_contents_view.cc
++++ b/chrome/browser/ui/views/frame/multi_contents_view.cc
+@@ -994,7 +994,7 @@ void MultiContentsView::UpdateContentsBorderAndOverlay() {
+     contents_container_view->SetRoundedCorners(
+         is_in_split
+             ? (bro::IsToolbarInSidebar(browser_view_)
+-                   ? gfx::RoundedCornersF(bro::tokens::kRadiusWebZone)
++                   ? gfx::RoundedCornersF(bro::tokens::WebZoneRadius())
+                    : kSplitViewContentRoundedCorners)
+             : (is_active ? GetBackgroundRadii() : gfx::RoundedCornersF()));
+     contents_container_view->UpdateBorderAndOverlay(

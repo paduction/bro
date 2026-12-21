@@ -1,0 +1,47 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Bro <contact@browith.me>
+Date: Wed, 4 Nov 2026 09:44:11 +0100
+Subject: [PATCH] =?UTF-8?q?Bro=20=E2=80=BA=20=C3=80=20propos=20de=20Bro=20?=
+ =?UTF-8?q?:=20la=20fen=C3=AAtre=20de=20Bro=20(about=5Fwindow)=20au=20lieu?=
+ =?UTF-8?q?=20du=20panneau=20standard?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
+diff --git a/chrome/browser/BUILD.gn b/chrome/browser/BUILD.gn
+index 1df360c723b34..5659117f5d87e 100644
+--- a/chrome/browser/BUILD.gn
++++ b/chrome/browser/BUILD.gn
+@@ -1822,6 +1822,7 @@ source_set("core") {
+     deps += [
+       ":app_controller_mac",
+       ":chrome_browser_application_mac",
++      "//bro/browser/ui:about_update_hook",
+       "//bro/browser/ui:external_links_hook",
+       ":chrome_browser_main_mac",
+       ":fullscreen",
+diff --git a/chrome/browser/app_controller_mac.mm b/chrome/browser/app_controller_mac.mm
+index 81efb870f4657..028f7126e2ce7 100644
+--- a/chrome/browser/app_controller_mac.mm
++++ b/chrome/browser/app_controller_mac.mm
+@@ -4,6 +4,7 @@
+ 
+ #import "chrome/browser/app_controller_mac.h"
+ 
++#include "bro/browser/ui/about_update_hook.h"
+ #include "bro/browser/ui/external_links_hook.h"
+ 
+ #include <AppKit/AppKit.h>
+@@ -2125,6 +2126,10 @@ - (IBAction)showPreferencesForProfile:(Profile*)profile {
+ }
+ 
+ - (IBAction)orderFrontStandardAboutPanel:(id)sender {
++  // Bro: its own window.
++  if (bro::MaybeShowAboutWindow()) {
++    return;
++  }
+   // Asynchronously load profile first if needed.
+   app_controller_mac::RunInLastProfileSafely(
+       base::BindOnce(^(Profile* profile) {

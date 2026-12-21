@@ -1,0 +1,534 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Bro <contact@browith.me>
+Date: Mon, 9 Nov 2026 23:52:34 +0100
+Subject: [PATCH] =?UTF-8?q?PiP=20:=20=C2=AB=20Ancrer=20dans=20la=20barre?=
+ =?UTF-8?q?=20lat=C3=A9rale=20=C2=BB=20=E2=80=94=20la=20fen=C3=AAtre=20PiP?=
+ =?UTF-8?q?=20devient=20une=20carte=20en=20bas=20de=20la=20barre=20lat?=
+ =?UTF-8?q?=C3=A9rale=20de=20sa=20fen=C3=AAtre=20(lecteur=20audio=20ou=20v?=
+ =?UTF-8?q?id=C3=A9o=20et=20son=20titre),=20rattach=C3=A9e=20=C3=A0=20la?=
+ =?UTF-8?q?=20fen=C3=AAtre,=20sans=20ombre=20ni=20voile,=20ni=20d=C3=A9pla?=
+ =?UTF-8?q?=C3=A7able=20ni=20redimensionnable=20;=20flottante=20de=20nouve?=
+ =?UTF-8?q?au=20quand=20la=20barre=20est=20repli=C3=A9e=20ou=20masqu=C3=A9?=
+ =?UTF-8?q?e?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
+diff --git a/chrome/browser/ui/views/overlay/video_overlay_window_native_widget_mac.h b/chrome/browser/ui/views/overlay/video_overlay_window_native_widget_mac.h
+index 51526b85c1017..bf777c0ce2a39 100644
+--- a/chrome/browser/ui/views/overlay/video_overlay_window_native_widget_mac.h
++++ b/chrome/browser/ui/views/overlay/video_overlay_window_native_widget_mac.h
+@@ -21,6 +21,10 @@ class VideoOverlayWindowNativeWidgetMac : public views::NativeWidgetMac {
+ 
+   ~VideoOverlayWindowNativeWidgetMac() override;
+ 
++  // Bro: docked in the sidebar (bro/browser/ui/pip_hook.h), the window is a
++  // transparent card over the sidebar's, without the system's shadow.
++  void BroSetHasShadow(bool has_shadow);
++
+  protected:
+   // NativeWidgetMac:
+   void PopulateCreateWindowParams(
+diff --git a/chrome/browser/ui/views/overlay/video_overlay_window_native_widget_mac.mm b/chrome/browser/ui/views/overlay/video_overlay_window_native_widget_mac.mm
+index ba3d0d20187e8..1a9bed4838afe 100644
+--- a/chrome/browser/ui/views/overlay/video_overlay_window_native_widget_mac.mm
++++ b/chrome/browser/ui/views/overlay/video_overlay_window_native_widget_mac.mm
+@@ -22,3 +22,9 @@
+   params->window_class = remote_cocoa::mojom::WindowClass::kFrameless;
+   params->style_mask = NSWindowStyleMaskFullSizeContentView;
+ }
++
++void VideoOverlayWindowNativeWidgetMac::BroSetHasShadow(bool has_shadow) {
++  if (NSWindow* window = GetNativeWindow().GetNativeNSWindow()) {
++    window.hasShadow = has_shadow;
++  }
++}
+diff --git a/chrome/browser/ui/views/overlay/video_overlay_window_views.cc b/chrome/browser/ui/views/overlay/video_overlay_window_views.cc
+index 1e8f215cb1455..64d01a358d410 100644
+--- a/chrome/browser/ui/views/overlay/video_overlay_window_views.cc
++++ b/chrome/browser/ui/views/overlay/video_overlay_window_views.cc
+@@ -255,6 +255,10 @@ class OverlayWindowFrameView : public views::FrameView {
+     if (!bounds().Contains(point)) {
+       return HTNOWHERE;
+     }
++    // Bro: docked in the sidebar, it stays in place.
++    if (static_cast<VideoOverlayWindowViews*>(widget_)->BroIsDocked()) {
++      return HTCLIENT;
++    }
+ 
+     constexpr int kResizeAreaCornerSize = 16;
+     int window_component = GetHTComponentForFrame(
+@@ -496,6 +500,11 @@ gfx::Rect VideoOverlayWindowViews::CalculateAndUpdateWindowBounds() {
+ 
+   UpdateMaxSize(work_area);
+ 
++  if (bro_attached_) {
++    const gfx::Rect docked = BroDockedBounds();
++    UpdateLayerBoundsWithLetterboxing(docked.size());
++    return docked;
++  }
+   if (bro_audio_mode_) {
+     gfx::Rect bar(GetBounds().origin(), kBroAudioSize);
+     bar.AdjustToFit(work_area);
+@@ -588,6 +597,9 @@ void VideoOverlayWindowViews::OnNativeBlur() {
+ }
+ 
+ gfx::Size VideoOverlayWindowViews::GetMinimumSize() const {
++  if (bro_attached_) {
++    return BroDockedBounds().size();
++  }
+   if (bro_audio_mode_) {
+     return kBroAudioSize;
+   }
+@@ -603,6 +615,9 @@ gfx::Size VideoOverlayWindowViews::GetMinimumSize() const {
+ }
+ 
+ gfx::Size VideoOverlayWindowViews::GetMaximumSize() const {
++  if (bro_attached_) {
++    return BroDockedBounds().size();
++  }
+   if (bro_audio_mode_) {
+     return kBroAudioSize;
+   }
+@@ -925,9 +940,13 @@ void VideoOverlayWindowViews::UpdateControlsVisibility(bool is_visible,
+ 
+     // Animate the main controls.
+     if (wanted_visibility != AreControlsVisible()) {
+-      const std::vector<raw_ptr<views::View>> controls = {
+-          controls_container_view_, controls_scrim_view_,
+-          controls_bottom_scrim_view_};
++      // Bro: docked, no scrim over the sidebar's card (the animation would
++      // show it again).
++      std::vector<raw_ptr<views::View>> controls = {controls_container_view_};
++      if (!bro_attached_) {
++        controls.push_back(controls_scrim_view_);
++        controls.push_back(controls_bottom_scrim_view_);
++      }
+       fade_animation_ = std::make_unique<OverlayControlsFadeAnimation>(
+           controls, wanted_visibility
+                         ? OverlayControlsFadeAnimation::Type::kToShown
+@@ -942,9 +961,9 @@ void VideoOverlayWindowViews::UpdateControlsVisibility(bool is_visible,
+     GetTitleView()->layer()->SetOpacity(title_is_visible ? 1.0 : 0.0);
+     GetControlsTopScrimView()->layer()->SetOpacity(title_is_visible ? 1.0
+                                                                     : 0.0);
+-    controls_scrim_view_->layer()->SetOpacity(wanted_visibility ? 1.0 : 0.0);
+-    controls_bottom_scrim_view_->layer()->SetOpacity(wanted_visibility ? 1.0
+-                                                                       : 0.0);
++    const bool scrims = wanted_visibility && !bro_attached_;
++    controls_scrim_view_->layer()->SetOpacity(scrims ? 1.0 : 0.0);
++    controls_bottom_scrim_view_->layer()->SetOpacity(scrims ? 1.0 : 0.0);
+     GetControlsContainerView()->layer()->SetOpacity(wanted_visibility ? 1.0
+                                                                       : 0.0);
+     GetControlsContainerView()->SetVisible(wanted_visibility);
+@@ -1474,6 +1493,10 @@ void VideoOverlayWindowViews::SetUpViews() {
+   bro_actions.seek = base::BindRepeating(
+       &VideoOverlayWindowViews::SeekForProgressBarInteraction,
+       base::Unretained(this));
++  bro_actions.dock = base::BindRepeating(&VideoOverlayWindowViews::BroSetDocked,
++                                         base::Unretained(this));
++  bro_actions.dock_hover = base::BindRepeating(
++      &VideoOverlayWindowViews::BroDockHover, base::Unretained(this));
+   auto bro_controls = std::make_unique<bro::PipControls>(
+       controller_->GetWebContents(), std::move(bro_actions));
+   bro_progress_line_ =
+@@ -1544,6 +1567,46 @@ void VideoOverlayWindowViews::SetUpViews() {
+           base::Seconds(5));
+     }
+   }
++  // Development aid: --bro-pip-dock-test docks the window 2 s after it
++  // opens (=audio: as the audio player; =undock: the video, then floating
++  // again 4 s later).
++  if (const base::CommandLine* command_line =
++          base::CommandLine::ForCurrentProcess();
++      command_line->HasSwitch("bro-pip-dock-test")) {
++    const std::string test =
++        command_line->GetSwitchValueASCII("bro-pip-dock-test");
++    base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(
++        FROM_HERE,
++        base::BindOnce(
++            [](base::WeakPtr<VideoOverlayWindowViews> overlay, bool audio) {
++              if (!overlay) {
++                return;
++              }
++              if (audio) {
++                overlay->BroSetAudioMode(true);
++              }
++              overlay->BroSetDocked(true);
++              LOG(ERROR) << "Bro pip-dock-test: ancré="
++                         << overlay->bro_attached_ << " "
++                         << overlay->GetBounds().ToString();
++            },
++            weak_factory_.GetWeakPtr(), test == "audio"),
++        base::Seconds(2));
++    if (test == "undock") {
++      base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(
++          FROM_HERE,
++          base::BindOnce(
++              [](base::WeakPtr<VideoOverlayWindowViews> overlay) {
++                if (overlay) {
++                  overlay->BroSetDocked(false);
++                  LOG(ERROR) << "Bro pip-dock-test: flottant "
++                             << overlay->GetBounds().ToString();
++                }
++              },
++              weak_factory_.GetWeakPtr()),
++          base::Seconds(6));
++    }
++  }
+   // Development aid: --bro-pip-click-test="T:X,Y;..." clicks the window at
+   // (X,Y) T s after it opens ("T:hX,Y" only moves the mouse there) and logs
+   // what is under it.
+@@ -1653,6 +1716,22 @@ void VideoOverlayWindowViews::UpdateLayerBoundsWithLetterboxing(
+     return;
+   }
+ 
++  // Bro: docked, the video takes its place in the card (16:9, radius 7),
++  // on black.
++  if (bro_attached_) {
++    const gfx::Rect area = bro::PipControls::DockVideoBounds(window_size);
++    gfx::Rect video = media::ComputeLetterboxRegion(area, GetNaturalSize());
++    if (video.IsEmpty()) {
++      video = area;
++    }
++    UpdateControlsBounds();
++    window_background_view_->SetBoundsRect(area);
++    video_view_->SetBoundsRect(video);
++    video_view_->layer()->AsSurface()->SetSurfaceSize(video.size());
++    controller_->UpdateLayerBounds();
++    return;
++  }
++
+   gfx::Rect letterbox_region = media::ComputeLetterboxRegion(
+       gfx::Rect(gfx::Point(0, 0), window_size), GetNaturalSize());
+   if (letterbox_region.IsEmpty()) {
+@@ -1724,7 +1803,8 @@ void VideoOverlayWindowViews::OnUpdateControlsBounds() {
+                                 GetBounds().width(), 3);
+   bro_controls_->SetHasNextTrack(show_next_track_button_ ||
+                                  show_next_slide_button_);
+-  if (bro_audio_mode_ || bro_large_display_ != display::kInvalidDisplayId) {
++  if (bro_audio_mode_ || bro_large_display_ != display::kInvalidDisplayId ||
++      bro_attached_) {
+     vc_controls_container_view_->SetVisible(false);
+     playback_controls_container_view_->SetVisible(false);
+     return;
+@@ -1983,9 +2063,17 @@ void VideoOverlayWindowViews::BroUpdateCornerRadius() {
+   }
+   const bool large = bro_large_display_ != display::kInvalidDisplayId;
+   layer->SetFillsBoundsOpaquely(false);
+-  layer->SetRoundedCornerRadius(
+-      gfx::RoundedCornersF(bro_audio_mode_ || large ? 14 : 12));
++  // Docked: the card's 10 px, the video's 7.
++  layer->SetRoundedCornerRadius(gfx::RoundedCornersF(
++      bro_attached_ ? 10 : bro_audio_mode_ || large ? 14 : 12));
+   layer->SetIsFastRoundedCorner(true);
++  for (views::View* view : {window_background_view_.get(), video_view_.get()}) {
++    if (view && view->layer()) {
++      view->layer()->SetRoundedCornerRadius(
++          gfx::RoundedCornersF(bro_attached_ ? 7 : 0));
++      view->layer()->SetIsFastRoundedCorner(bro_attached_);
++    }
++  }
+ #endif
+ }
+ 
+@@ -2026,6 +2114,19 @@ void VideoOverlayWindowViews::BroSetAudioMode(bool audio) {
+   if (audio && bro_large_display_ != display::kInvalidDisplayId) {
+     BroShowLarge(display::kInvalidDisplayId);
+   }
++  if (bro_docked_) {
++    // The card changes shape; the window follows it (OnPipDockChanged).
++    bro_audio_mode_ = audio;
++    if (audio) {
++      SetLiveCaptionDialogVisibility(false);
++    }
++    video_view_->SetVisible(!audio);
++    window_background_view_->SetVisible(!audio);
++    bro_controls_->SetAudioMode(audio);
++    bro_dock_->Show(audio);
++    BroUpdateDock();
++    return;
++  }
+   const gfx::Rect old_bounds = GetBounds();
+   const gfx::Rect work_area = GetWorkAreaForWindow();
+   if (audio) {
+@@ -2083,6 +2184,7 @@ bool VideoOverlayWindowViews::IsActive() const {
+ void VideoOverlayWindowViews::Close() {
+   BroRememberAudioMode();
+   views::Widget::Close();
++  BroReleaseDock();
+   MaybeUnregisterFrameSinkHierarchy();
+   if (fade_animator_) {
+     fade_animator_->CancelAndReset();
+@@ -2169,6 +2271,191 @@ void VideoOverlayWindowViews::ShowInactive() {
+     BroSetAudioMode(true);
+   }
+   last = BroAudioPage();
++
++  // Bro: its place in the sidebar of its page's window; docked last time,
++  // it docks itself, as the audio player.
++  if (!bro_dock_) {
++    bro_dock_ = bro::CreatePipDock(controller_->GetWebContents(), this);
++    bro_controls_->SetCanDock(!!bro_dock_);
++    if (bro_dock_ && bro_dock_->IsPreferred()) {
++      if (!bro_audio_mode_) {
++        BroSetAudioMode(true);
++      }
++      BroSetDocked(true);
++    }
++  }
++}
++
++void VideoOverlayWindowViews::OnPipDockChanged() {
++  BroUpdateDock();
++}
++
++void VideoOverlayWindowViews::BroSetDocked(bool docked) {
++  if (!bro_dock_ || docked == bro_docked_ || !native_widget()) {
++    return;
++  }
++  if (docked && bro_large_display_ != display::kInvalidDisplayId) {
++    BroShowLarge(display::kInvalidDisplayId);
++  }
++  bro_docked_ = docked;
++  bro_dock_->SetPreferred(docked);
++  if (docked) {
++    bro_dock_->Show(bro_audio_mode_);
++  } else {
++    bro_dock_->Hide();
++  }
++  BroUpdateDock();
++}
++
++gfx::Rect VideoOverlayWindowViews::BroDockedBounds() const {
++  gfx::Rect bounds = bro_dock_ ? bro_dock_->GetBounds() : gfx::Rect();
++  if (bro_dock_hover_ && bro_audio_mode_ && !bounds.IsEmpty()) {
++    bounds.Inset(gfx::Insets::TLBR(-bro::PipControls::kDockOutsetTop, 0, 0,
++                                   -bro::PipControls::kDockOutsetRight));
++  }
++  return bounds;
++}
++
++void VideoOverlayWindowViews::BroUpdateDock() {
++  const gfx::Rect card =
++      bro_docked_ && bro_dock_ ? bro_dock_->GetBounds() : gfx::Rect();
++  if (card.IsEmpty()) {
++    if (bro_attached_) {
++      BroDetach();
++    }
++    return;
++  }
++  if (!bro_attached_) {
++    BroAttach();
++  }
++  bro_controls_->SetDocked(true, bro_dock_->IsDark(), bro_dock_->GetAccent());
++  bro_controls_->SetDockExtended(bro_dock_hover_ && bro_audio_mode_);
++  OnSizeConstraintsChanged();
++  const gfx::Rect bounds = BroDockedBounds();
++  SetBounds(bounds);
++  UpdateLayerBoundsWithLetterboxing(bounds.size());
++  OnUpdateControlsBounds();
++}
++
++void VideoOverlayWindowViews::BroAttach() {
++  bro_attached_ = true;
++  bro_float_bounds_ = GetBounds();
++  if (!bro_audio_mode_) {
++    bro_video_size_ = bro_float_bounds_.size();
++  }
++  // A child of the browser window: it follows it, on its level, in its
++  // space.
++  views::Widget::ReparentNativeView(GetNativeView(),
++                                    bro_dock_->GetParentView());
++  SetZOrderLevel(ui::ZOrderLevel::kNormal);
++  views::Widget::SetVisibleOnAllWorkspaces(false);
++#if BUILDFLAG(IS_MAC)
++  static_cast<VideoOverlayWindowNativeWidgetMac*>(native_widget())
++      ->BroSetHasShadow(false);
++#endif
++  // The sidebar's card shows through; the card draws its own controls, and
++  // their hover.
++  controls_scrim_view_->SetVisible(false);
++  controls_bottom_scrim_view_->SetVisible(false);
++  bro_progress_line_->SetVisible(false);
++  window_background_view_->SetVisible(!bro_audio_mode_);
++  video_view_->SetVisible(!bro_audio_mode_);
++  force_controls_visible_ = true;
++  BroUpdateCornerRadius();
++  UpdateControlsVisibility(true, /*should_animate=*/false);
++}
++
++void VideoOverlayWindowViews::BroDetach() {
++  bro_attached_ = false;
++  bro_dock_hover_ = false;
++  bro_dock_hover_timer_.Stop();
++  bro_controls_->SetDocked(false, false, SK_ColorTRANSPARENT);
++  views::Widget::ReparentNativeView(GetNativeView(), gfx::NativeView());
++  SetZOrderLevel(ui::ZOrderLevel::kFloatingWindow);
++  views::Widget::SetVisibleOnAllWorkspaces(true);
++#if BUILDFLAG(IS_MAC)
++  static_cast<VideoOverlayWindowNativeWidgetMac*>(native_widget())
++      ->BroSetHasShadow(true);
++#endif
++  controls_scrim_view_->SetVisible(true);
++  bro_progress_line_->SetVisible(true);
++  window_background_view_->SetVisible(true);
++  video_view_->SetVisible(!bro_audio_mode_);
++  if (bro_audio_mode_) {
++    force_controls_visible_ = true;
++  } else {
++    force_controls_visible_.reset();
++  }
++  BroUpdateCornerRadius();
++  OnSizeConstraintsChanged();
++  if (!IsVisible()) {
++    return;  // Hidden or closing: nothing to move.
++  }
++
++  // Back where it floated, at the size of its mode.
++  gfx::Rect bounds = bro_float_bounds_;
++  if (bro_audio_mode_) {
++    bounds.set_size(kBroAudioSize);
++  } else if (!bro_video_size_.IsEmpty()) {
++    bounds.set_size(bro_video_size_);
++  }
++  if (bounds.IsEmpty()) {
++    bounds = gfx::Rect(GetMinimumSize());
++  }
++  bounds.AdjustToFit(GetWorkAreaForWindow());
++  if (bro_audio_mode_ || !natural_size_.IsEmpty()) {
++    SetAspectRatio(gfx::SizeF(bro_audio_mode_ ? kBroAudioSize : natural_size_));
++  }
++  SetBounds(bounds);
++  if (!bro_audio_mode_) {
++    SetBounds(CalculateAndUpdateWindowBounds());
++  }
++  UpdateLayerBoundsWithLetterboxing(GetBounds().size());
++  UpdateControlsVisibility(true, /*should_animate=*/false);
++  OnUpdateControlsBounds();
++}
++
++void VideoOverlayWindowViews::BroDockHover(bool hovered) {
++  if (!bro_attached_) {
++    return;
++  }
++  if (hovered) {
++    bro_dock_hover_timer_.Stop();
++    if (!bro_dock_hover_) {
++      bro_dock_hover_ = true;
++      BroUpdateDock();
++    }
++    return;
++  }
++  // Out of the card a moment (the window shrinking under the pointer sends
++  // an exit too): its corner's buttons go.
++  bro_dock_hover_timer_.Start(
++      FROM_HERE, base::Milliseconds(150),
++      base::BindOnce(
++          [](VideoOverlayWindowViews* overlay) {
++            if (overlay->bro_controls_->IsMouseHovered()) {
++              return;
++            }
++            // Not under a drag (the progress), which may leave the card:
++            // after it.
++            if (overlay->HasCapture()) {
++              overlay->BroDockHover(false);
++              return;
++            }
++            overlay->bro_dock_hover_ = false;
++            overlay->BroUpdateDock();
++          },
++          base::Unretained(this)));
++}
++
++void VideoOverlayWindowViews::BroReleaseDock() {
++  if (bro_attached_ && native_widget()) {
++    BroDetach();
++  }
++  bro_attached_ = false;
++  bro_docked_ = false;
++  bro_dock_.reset();
++  bro_controls_->SetCanDock(false);
+ }
+ 
+ void VideoOverlayWindowViews::BroRememberAudioMode() {
+@@ -2183,6 +2470,9 @@ void VideoOverlayWindowViews::Hide() {
+   // If there is an existing overlay view, remove it now.
+   RemoveOverlayViewIfExists();
+   views::Widget::Hide();
++  // Bro: out of the sidebar once hidden (a child window would close with
++  // the browser window).
++  BroReleaseDock();
+   if (fade_animator_) {
+     fade_animator_->CancelAndReset();
+   }
+diff --git a/chrome/browser/ui/views/overlay/video_overlay_window_views.h b/chrome/browser/ui/views/overlay/video_overlay_window_views.h
+index d7eb8a4d36027..d7b09d108998a 100644
+--- a/chrome/browser/ui/views/overlay/video_overlay_window_views.h
++++ b/chrome/browser/ui/views/overlay/video_overlay_window_views.h
+@@ -10,6 +10,7 @@
+ #include "base/memory/raw_ptr.h"
+ #include "base/memory/weak_ptr.h"
+ #include "base/timer/timer.h"
++#include "bro/browser/ui/pip_hook.h"
+ #include "chrome/browser/picture_in_picture/auto_pip_setting_overlay_view.h"
+ #include "chrome/browser/picture_in_picture/picture_in_picture_widget_fade_animator.h"
+ #include "chrome/browser/picture_in_picture/picture_in_picture_window.h"
+@@ -64,7 +65,8 @@ class VideoOverlayWindowViews : public content::VideoOverlayWindow,
+                                 public display::DisplayObserver,
+                                 public views::ViewObserver,
+                                 public PictureInPictureWindow,
+-                                public AutoPipSettingOverlayView::Delegate {
++                                public AutoPipSettingOverlayView::Delegate,
++                                public bro::PipDockClient {
+  public:
+   using GetOverlayViewCb =
+       base::RepeatingCallback<std::unique_ptr<AutoPipSettingOverlayView>()>;
+@@ -151,6 +153,11 @@ class VideoOverlayWindowViews : public content::VideoOverlayWindow,
+   void OnAutoPipSettingOverlayViewHidden() override;
+ 
+   bool ControlsHitTestContainsPoint(const gfx::Point& point);
++  // Bro: docked in the sidebar, the window is neither moved nor resized.
++  bool BroIsDocked() const { return bro_attached_; }
++
++  // bro::PipDockClient:
++  void OnPipDockChanged() override;
+ #if BUILDFLAG(IS_CHROMEOS)
+   // Gets the proper hit test component when the hit point is on the resize
+   // handle in order to force a drag-to-resize.
+@@ -299,6 +306,19 @@ class VideoOverlayWindowViews : public content::VideoOverlayWindow,
+   void BroShowLarge(int64_t display_id);
+   // Bro: the window's rounded corners for its mode.
+   void BroUpdateCornerRadius();
++  // Bro: "Ancrer dans la barre latérale" (bro/browser/ui/pip_hook.h), or
++  // back to a floating window.
++  void BroSetDocked(bool docked);
++  // Bro: on the sidebar's card while it can be shown, floating otherwise.
++  void BroUpdateDock();
++  void BroAttach();
++  void BroDetach();
++  // Bro: the card, and the outset of the audio player's corner buttons
++  // while hovered.
++  gfx::Rect BroDockedBounds() const;
++  void BroDockHover(bool hovered);
++  // Bro: the sidebar's place, made when the window shows.
++  void BroReleaseDock();
+   gfx::Rect BroLargeBounds() const;
+   // --bro-pip-click-test: a click (or a hover) at `point`.
+   void BroTestClick(gfx::Point point, bool hover);
+@@ -509,6 +529,14 @@ class VideoOverlayWindowViews : public content::VideoOverlayWindow,
+   gfx::Size bro_video_size_;
+   int64_t bro_large_display_ = display::kInvalidDisplayId;
+   gfx::Rect bro_small_bounds_;
++  std::unique_ptr<bro::PipDock> bro_dock_;
++  // Docked by the user (or by the preference), and on the card now.
++  bool bro_docked_ = false;
++  bool bro_attached_ = false;
++  bool bro_dock_hover_ = false;
++  // Where it floated before docking.
++  gfx::Rect bro_float_bounds_;
++  base::OneShotTimer bro_dock_hover_timer_;
+   raw_ptr<BackToTabLabelButton> back_to_tab_label_button_ = nullptr;
+   raw_ptr<SimpleOverlayWindowImageButton> previous_track_controls_view_ =
+       nullptr;

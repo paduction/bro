@@ -1,0 +1,56 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Bro <contact@browith.me>
+Date: Wed, 28 Oct 2026 19:43:15 +0100
+Subject: [PATCH] =?UTF-8?q?Mode=20lecture=20:=20=E2=8C=83=E2=8C=98R=20(Pr?=
+ =?UTF-8?q?=C3=A9sentation=20=E2=80=BA=20Mode=20lecture)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+IDC_BRO_READER (34841), lancé par la barre latérale de la fenêtre
+(//bro/browser/ui:reader_mode) : l'article de la page seul, par-dessus la
+page. Entrée du menu Présentation avant les tailles du texte.
+
+diff --git a/chrome/app/chrome_command_ids.h b/chrome/app/chrome_command_ids.h
+index 2bab45a25fdfa..163149305cebf 100644
+--- a/chrome/app/chrome_command_ids.h
++++ b/chrome/app/chrome_command_ids.h
+@@ -105,7 +105,8 @@
+ #define IDC_BRO_LAYOUT_1                34831
+ #define IDC_BRO_LAYOUT_9                34839
+ #define IDC_BRO_FOCUS                   34840
+-#define IDC_BRO_LAST                    34840
++#define IDC_BRO_READER                  34841
++#define IDC_BRO_LAST                    34841
+ #define IDC_TOGGLE_VERTICAL_TABS        34058
+ #define IDC_VERTICAL_TABS_SEND_FEEDBACK 34059
+ #define IDC_TOGGLE_VERTICAL_TABS_EXPAND_ON_HOVER 34060
+diff --git a/chrome/browser/ui/cocoa/main_menu_builder.mm b/chrome/browser/ui/cocoa/main_menu_builder.mm
+index dc018771e4567..4216583c1ae30 100644
+--- a/chrome/browser/ui/cocoa/main_menu_builder.mm
++++ b/chrome/browser/ui/cocoa/main_menu_builder.mm
+@@ -378,6 +378,24 @@
+         })
+         .Build();
+   // clang-format on
++  // Bro: its reading mode (IDC_BRO_READER, run by the window's sidebar),
++  // ⌃⌘R, before the text sizes.
++  if (!is_pwa) {
++    NSMenuItem* reader = [[NSMenuItem alloc]
++        initWithTitle:base::SysUTF16ToNSString(bro::Tr(u"Mode lecture"))
++               action:@selector(commandDispatch:)
++        keyEquivalent:@"r"];
++    reader.keyEquivalentModifierMask =
++        NSEventModifierFlagControl | NSEventModifierFlagCommand;
++    reader.tag = IDC_BRO_READER;
++    const NSInteger zoom = [item.submenu indexOfItemWithTag:IDC_ZOOM_NORMAL];
++    if (zoom >= 0) {
++      [item.submenu insertItem:reader atIndex:zoom];
++      [item.submenu insertItem:[NSMenuItem separatorItem] atIndex:zoom + 1];
++    } else {
++      [item.submenu addItem:reader];
++    }
++  }
+   return item;
+ }
+ 

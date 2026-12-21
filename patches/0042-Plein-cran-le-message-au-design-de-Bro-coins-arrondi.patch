@@ -1,0 +1,141 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Bro <contact@browith.me>
+Date: Sun, 1 Nov 2026 21:39:04 +0100
+Subject: [PATCH] =?UTF-8?q?Plein=20=C3=A9cran=20:=20le=20message=20au=20de?=
+ =?UTF-8?q?sign=20de=20Bro=20(coins=20arrondis,=20fond=20sombre=20transluc?=
+ =?UTF-8?q?ide)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+« Appuyez sur Échap pour quitter le plein écran » : un popover sombre de
+12 px de rayon, translucide, avec un fin liseré clair, et les touches sur
+un fond discret, au lieu d'un bandeau gris carré et opaque.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
+diff --git a/components/fullscreen_control/subtle_notification_view.cc b/components/fullscreen_control/subtle_notification_view.cc
+index 6bfda02be479c..8c799cadf2c07 100644
+--- a/components/fullscreen_control/subtle_notification_view.cc
++++ b/components/fullscreen_control/subtle_notification_view.cc
+@@ -10,6 +10,7 @@
+ #include "base/strings/string_split.h"
+ #include "base/strings/string_util.h"
+ #include "base/strings/utf_string_conversions.h"
++#include "cc/paint/paint_flags.h"
+ #include "components/color/color_id.h"
+ #include "components/fullscreen_control/fullscreen_features.h"
+ #include "third_party/skia/include/core/SkColor.h"
+@@ -18,11 +19,12 @@
+ #include "ui/base/metadata/metadata_header_macros.h"
+ #include "ui/base/metadata/metadata_impl_macros.h"
+ #include "ui/base/resource/resource_bundle.h"
++#include "ui/gfx/canvas.h"
+ #include "ui/gfx/font_list.h"
+ #include "ui/gfx/geometry/insets.h"
+ #include "ui/views/accessibility/view_accessibility.h"
++#include "ui/views/background.h"
+ #include "ui/views/border.h"
+-#include "ui/views/bubble/bubble_border.h"
+ #include "ui/views/controls/label.h"
+ #include "ui/views/layout/box_layout.h"
+ #include "ui/views/property_effects.h"
+@@ -33,14 +35,38 @@ namespace {
+ // Space between the site info label.
+ const int kMiddlePaddingPx = 30;
+ 
+-const int kOuterPaddingHorizPx = 40;
+-const int kOuterPaddingVertPx = 8;
++// Bro: the message of Bro's design system, a dark popover (12 px corners,
++// translucent, a light hairline) rather than a square gray band.
++const int kOuterPaddingHorizPx = 18;
++const int kOuterPaddingVertPx = 11;
++constexpr int kBroCornerRadius = 12;
++constexpr int kBroKeyCornerRadius = 6;
++// Popover, dark: oklch(0.27 0.006 260 / .86); text oklch(0.95 0.003 260);
++// key: the "field" white / .12; hairline white / .12.
++constexpr SkColor kBroBackground = SkColorSetARGB(0xDB, 0x25, 0x26, 0x2A);
++constexpr SkColor kBroText = SkColorSetRGB(0xED, 0xEE, 0xF0);
++constexpr SkColor kBroKey = SkColorSetARGB(0x1F, 0xFF, 0xFF, 0xFF);
++constexpr SkColor kBroHairline = SkColorSetARGB(0x1F, 0xFF, 0xFF, 0xFF);
++
++class BroBackground : public views::Background {
++ public:
++  void Paint(gfx::Canvas* canvas, views::View* view) const override {
++    gfx::RectF bounds(view->GetLocalBounds());
++    cc::PaintFlags flags;
++    flags.setAntiAlias(true);
++    flags.setColor(kBroBackground);
++    canvas->DrawRoundRect(bounds, kBroCornerRadius, flags);
++    bounds.Inset(0.5f);
++    flags.setStyle(cc::PaintFlags::kStroke_Style);
++    flags.setStrokeWidth(1);
++    flags.setColor(kBroHairline);
++    canvas->DrawRoundRect(bounds, kBroCornerRadius - 0.5f, flags);
++  }
++};
+ 
+ // Spacing around the key name.
+ const int kKeyNameMarginHorizPx = 7;
+-const int kKeyNameBorderPx = 1;
+-const int kKeyNameCornerRadius = 2;
+-const int kKeyNamePaddingPx = 5;
++const int kKeyNamePaddingPx = 6;
+ 
+ // Spacing between the key name and image, if any.
+ const int kKeyNameImageSpacingPx = 3;
+@@ -52,12 +78,6 @@ constexpr int kInstructionTextContext = views::style::CONTEXT_DIALOG_TITLE;
+ // Delimiter indicating there should be a segment displayed as a keyboard key.
+ constexpr char16_t kKeyNameDelimiter[] = u"|";
+ 
+-// Returns the background color to use for the notification.
+-ui::ColorId GetSubtleNotificationBackgroundColor() {
+-  return base::FeatureList::IsEnabled(features::kFullscreenBubbleShowOpaque)
+-             ? color::kFullscreenNotificationOpaqueBackgroundColor
+-             : color::kFullscreenNotificationTransparentBackgroundColor;
+-}
+ 
+ }  // namespace
+ 
+@@ -162,11 +182,10 @@ void SubtleNotificationView::InstructionView::AddTextSegment(
+     const std::u16string& text,
+     bool format_as_key,
+     std::unique_ptr<views::View> key_image) {
+-  constexpr SkColor kForegroundColor = SK_ColorWHITE;
+-
+   views::Label* label = new views::Label(text, kInstructionTextContext);
+-  label->SetEnabledColor(kForegroundColor);
+-  label->SetBackgroundColor(GetSubtleNotificationBackgroundColor());
++  label->SetEnabledColor(kBroText);
++  label->SetBackgroundColor(SK_ColorTRANSPARENT);
++  label->SetSubpixelRenderingEnabled(false);
+ 
+   if (!format_as_key) {
+     DCHECK(!key_image);
+@@ -184,10 +203,9 @@ void SubtleNotificationView::InstructionView::AddTextSegment(
+   if (key_image)
+     key->AddChildView(std::move(key_image));
+   key->AddChildViewRaw(label);
+-  // The key name has a border around it.
+-  std::unique_ptr<views::Border> border(views::CreateRoundedRectBorder(
+-      kKeyNameBorderPx, kKeyNameCornerRadius, kForegroundColor));
+-  key->SetBorder(std::move(border));
++  // The key name sits on a key.
++  key->SetBackground(
++      views::CreateRoundedRectBackground(kBroKey, kBroKeyCornerRadius));
+   AddChildViewRaw(key);
+ }
+ 
+@@ -202,11 +220,7 @@ ADD_PROPERTY_METADATA(std::u16string, Text)
+ END_METADATA
+ 
+ SubtleNotificationView::SubtleNotificationView() : instruction_view_(nullptr) {
+-  auto bubble_border = std::make_unique<views::BubbleBorder>(
+-      views::BubbleBorder::NONE, views::BubbleBorder::NO_SHADOW);
+-  bubble_border->set_background_color(GetSubtleNotificationBackgroundColor());
+-  SetBackground(std::make_unique<views::BubbleBackground>(bubble_border.get()));
+-  SetBorder(std::move(bubble_border));
++  SetBackground(std::make_unique<BroBackground>());
+ 
+   instruction_view_ = new InstructionView(std::u16string());
+ 

@@ -1,0 +1,273 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Bro <contact@browith.me>
+Date: Sun, 25 Oct 2026 19:52:59 +0100
+Subject: [PATCH] =?UTF-8?q?Split=20:=20pages=20flottantes=20fa=C3=A7on=20B?=
+ =?UTF-8?q?ro?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+En mode barre latérale Bro, les pages d'un split sont posées sur le
+matériau de la fenêtre comme la page seule : pas de fond ni de marges en
+plus, coins de 10 px, 8 px entre les pages. La page active a un anneau de
+2 px à la couleur du Space, l'autre un filet. La rangée du split dans la
+barre latérale remplace la mini-barre d'outils.
+
+diff --git a/chrome/browser/ui/views/frame/BUILD.gn b/chrome/browser/ui/views/frame/BUILD.gn
+index bdba6142370d4..ab967860a5a81 100644
+--- a/chrome/browser/ui/views/frame/BUILD.gn
++++ b/chrome/browser/ui/views/frame/BUILD.gn
+@@ -654,6 +654,8 @@ source_set("contents_container_outline") {
+     "//ui/views",
+   ]
+   deps = [
++    "//bro/browser/ui:design_tokens",
++    "//bro/browser/ui:sidebar_state",
+     "//base:i18n",
+     "//skia",
+     "//ui/base/metadata",
+@@ -3164,6 +3166,7 @@ source_set("contents_container_view_impl") {
+   sources = [ "contents_container_view.cc" ]
+   public_deps = [ ":contents_container_view" ]
+   deps = [
++    "//bro/browser/ui:sidebar_state",
+     ":browser_view_header",
+     ":contents_capture_border_view",
+     ":contents_container_outline",
+@@ -3218,6 +3221,8 @@ source_set("multi_contents_view_impl") {
+   sources = [ "multi_contents_view.cc" ]
+   public_deps = [ ":multi_contents_view" ]
+   deps = [
++    "//bro/browser/ui:design_tokens",
++    "//bro/browser/ui:sidebar_state",
+     ":browser_view_header",
+     ":contents_container_view",
+     ":contents_separator",
+diff --git a/chrome/browser/ui/views/frame/contents_container_outline.cc b/chrome/browser/ui/views/frame/contents_container_outline.cc
+index d4cf5067cc380..36e8f1b9300fb 100644
+--- a/chrome/browser/ui/views/frame/contents_container_outline.cc
++++ b/chrome/browser/ui/views/frame/contents_container_outline.cc
+@@ -4,6 +4,11 @@
+ 
+ #include "chrome/browser/ui/views/frame/contents_container_outline.h"
+ 
++#include "bro/browser/ui/bro_design_tokens.h"
++#include "bro/browser/ui/sidebar_state.h"
++#include "ui/color/color_id.h"
++#include "ui/gfx/color_utils.h"
++
+ #include "base/i18n/rtl.h"
+ #include "third_party/skia/include/core/SkMatrix.h"
+ #include "third_party/skia/include/core/SkPath.h"
+@@ -125,6 +130,27 @@ void ContentsContainerOutline::UpdateState(bool is_active,
+ }
+ 
+ void ContentsContainerOutline::OnPaint(gfx::Canvas* canvas) {
++  // Bro: a ring in the Space's color around the active page, a hairline
++  // around the other, following the page's corners.
++  if (const views::View* bro_window = bro::BroWindowViewFor(this)) {
++    const bool dark = color_utils::IsDark(
++        GetColorProvider()->GetColor(ui::kColorWindowBackground));
++    const float thickness =
++        is_active_ ? bro::kSplitRingThickness : 1.0f;
++    cc::PaintFlags flags;
++    flags.setStrokeWidth(thickness);
++    flags.setColor(bro::SplitPageRingColor(bro_window, is_active_, dark));
++    flags.setStyle(cc::PaintFlags::kStroke_Style);
++    flags.setAntiAlias(true);
++    // The page sits kSplitRingThickness inside these bounds; a thin ring
++    // hugs it.
++    gfx::RectF ring(GetLocalBounds());
++    ring.Inset(bro::kSplitRingThickness - thickness / 2.0f);
++    canvas->DrawRoundRect(
++        ring, bro::tokens::kRadiusWebZone + thickness / 2.0f, flags);
++    return;
++  }
++
+   // Draw the bordering stroke.
+   cc::PaintFlags flags;
+   flags.setStrokeWidth(GetThickness(is_highlighted_));
+diff --git a/chrome/browser/ui/views/frame/contents_container_view.cc b/chrome/browser/ui/views/frame/contents_container_view.cc
+index a4780823228f9..218b762d799fc 100644
+--- a/chrome/browser/ui/views/frame/contents_container_view.cc
++++ b/chrome/browser/ui/views/frame/contents_container_view.cc
+@@ -4,6 +4,8 @@
+ 
+ #include "chrome/browser/ui/views/frame/contents_container_view.h"
+ 
++#include "bro/browser/ui/sidebar_state.h"
++
+ #include <memory>
+ #include <optional>
+ #include <utility>
+@@ -202,6 +204,9 @@ void ContentsContainerView::UpdateBorderAndOverlay(bool is_in_split,
+   if (!is_in_split) {
+     if (split_changed) {
+       SetBorder(nullptr);
++      if (bro_strip_) {
++        bro_strip_->SetVisible(false);
++      }
+       UpdateBorderRoundedCorners();
+ 
+       mini_toolbar_->SetVisible(false);
+@@ -211,16 +216,43 @@ void ContentsContainerView::UpdateBorderAndOverlay(bool is_in_split,
+       }
+     }
+   } else {
++    // Bro: the outline is a ring right around the page (no padding), and
++    // the sidebar row of the split replaces the mini toolbar.
++    const bool bro = bro::IsToolbarInSidebar(browser_view_);
+     if (split_changed) {
+       SetBorder(views::CreateEmptyBorder(gfx::Insets(
+-          kSplitViewContentPadding + ContentsContainerOutline::kThickness)));
++          bro ? bro::kSplitRingThickness
++              : kSplitViewContentPadding +
++                    ContentsContainerOutline::kThickness)));
+       UpdateBorderRoundedCorners();
+     }
+ 
+     container_outline_->UpdateState(is_active, is_highlighted);
+     // Mini toolbar should only be visible for the inactive contents
+     // container view or both depending on configuration.
+-    mini_toolbar_->UpdateState(is_active, is_highlighted);
++    if (bro) {
++      mini_toolbar_->SetVisible(false);
++      // Bro: a strip above each page (domain, leave the split).
++      if (!bro_strip_) {
++        if (std::unique_ptr<bro::SplitStrip> strip =
++                bro::CreateSplitStrip(browser_view_, contents_view_)) {
++          // Under the outline and capture border, which stay on top.
++          bro_strip_ = AddChildViewAt(std::move(strip),
++                                      *GetIndexOf(mini_toolbar_.get()));
++          bro_strip_->SetVisible(false);
++        }
++      }
++      if (bro_strip_) {
++        if (!bro_strip_->GetVisible()) {
++          bro_strip_->SetVisible(true);
++          UpdateBorderRoundedCorners();
++          InvalidateLayout();
++        }
++        bro_strip_->Update(is_active);
++      }
++    } else {
++      mini_toolbar_->UpdateState(is_active, is_highlighted);
++    }
+     if (capture_contents_border_view_) {
+       capture_contents_border_view_->SetIsInSplit(true);
+     }
+@@ -274,6 +306,11 @@ void ContentsContainerView::SetBorderRoundedCornersFrom(
+   auto radii = new_tab_footer_view_ && new_tab_footer_view_->GetVisible()
+                    ? content_upper_rounded_corners
+                    : content_rounded_corners;
++  // Bro: under the split strip, the page's top corners are square.
++  if (bro_strip_ && bro_strip_->GetVisible()) {
++    radii.set_upper_left(0);
++    radii.set_upper_right(0);
++  }
+ 
+   contents_view_->SetBackgroundRadii(radii);
+   contents_view_->holder()->SetNativeViewCornerRadii(radii);
+@@ -478,6 +515,18 @@ views::ProposedLayout ContentsContainerView::CalculateProposedLayout(
+   }
+ 
+   gfx::Rect full_contents_bounds = GetContentsBounds();
++  // Bro: the split strip above everything else.
++  if (bro_strip_) {
++    gfx::Rect strip_bounds;
++    if (bro_strip_->GetVisible()) {
++      strip_bounds = full_contents_bounds;
++      strip_bounds.set_height(bro::kSplitStripHeight);
++      full_contents_bounds.Inset(
++          gfx::Insets::TLBR(bro::kSplitStripHeight, 0, 0, 0));
++    }
++    layouts.child_layouts.emplace_back(
++        bro_strip_.get(), bro_strip_->GetVisible(), strip_bounds);
++  }
+   gfx::Rect devtools_bounds;
+   // The area contents excluding devtools is drawn (ie |contents_view_|,
+   // |new_tab_footer_view_|, etc).
+diff --git a/chrome/browser/ui/views/frame/contents_container_view.h b/chrome/browser/ui/views/frame/contents_container_view.h
+index e3ae9d104db2d..f8e0161b79ae5 100644
+--- a/chrome/browser/ui/views/frame/contents_container_view.h
++++ b/chrome/browser/ui/views/frame/contents_container_view.h
+@@ -17,6 +17,10 @@
+ #include "ui/views/layout/delegating_layout_manager.h"
+ #include "ui/views/view.h"
+ 
++namespace bro {
++class SplitStrip;
++}  // namespace bro
++
+ class BrowserView;
+ class ContentsCaptureBorderView;
+ class ContentsContainerOutline;
+@@ -221,6 +225,9 @@ class ContentsContainerView : public views::View,
+ 
+   raw_ptr<MultiContentsViewMiniToolbar> mini_toolbar_ = nullptr;
+ 
++  // Bro: the strip above the page in a split (domain, leave the split).
++  raw_ptr<bro::SplitStrip> bro_strip_ = nullptr;
++
+   raw_ptr<ContentsContainerOutline> container_outline_ = nullptr;
+ 
+   raw_ptr<ContentsCaptureBorderView> capture_contents_border_view_ = nullptr;
+diff --git a/chrome/browser/ui/views/frame/multi_contents_view.cc b/chrome/browser/ui/views/frame/multi_contents_view.cc
+index a756f076ffce5..699d4d7bbfc28 100644
+--- a/chrome/browser/ui/views/frame/multi_contents_view.cc
++++ b/chrome/browser/ui/views/frame/multi_contents_view.cc
+@@ -4,6 +4,9 @@
+ 
+ #include "chrome/browser/ui/views/frame/multi_contents_view.h"
+ 
++#include "bro/browser/ui/bro_design_tokens.h"
++#include "bro/browser/ui/sidebar_state.h"
++
+ #include <algorithm>
+ #include <cstdlib>
+ 
+@@ -507,8 +510,11 @@ views::ProposedLayout MultiContentsView::CalculateProposedLayout(
+ 
+   gfx::Rect available_space = gfx::Rect(width, height);
+ 
++  // Bro: split pages float on the window material, without a backdrop or
++  // outer insets (the web zone already has its margin).
++  const bool bro = bro::IsToolbarInSidebar(browser_view_);
+   const bool show_background =
+-      drop_target_view_->GetVisible() || IsInSplitView();
++      drop_target_view_->GetVisible() || (IsInSplitView() && !bro);
+   layouts.child_layouts.emplace_back(background_view_.get(), show_background,
+                                      available_space);
+ 
+@@ -520,7 +526,7 @@ views::ProposedLayout MultiContentsView::CalculateProposedLayout(
+   available_space =
+       CalculateSeparatorLayouts(available_space, layouts.child_layouts);
+ 
+-  if (IsInSplitView()) {
++  if (IsInSplitView() && !bro) {
+     available_space.Inset(split_view_insets_);
+   }
+   ViewSizes sizes = GetViewSizes(available_space);
+@@ -744,6 +750,11 @@ MultiContentsView::ViewSizes MultiContentsView::GetViewSizes(
+     sizes.resize = GetSplitLayout() == split_tabs::SplitTabLayout::kSideBySide
+                        ? resize_area_->GetPreferredSize().width()
+                        : resize_area_->GetPreferredSize().height();
++    // Bro: the pages are kWebZoneMargin apart, rings included.
++    if (bro::IsToolbarInSidebar(browser_view_)) {
++      sizes.resize =
++          bro::tokens::kWebZoneMargin - 2 * bro::kSplitRingThickness;
++    }
+     sizes.start = std::round(visual_data_.split_ratio() *
+                              (available_size - sizes.resize));
+     sizes.end = available_size - sizes.start - sizes.resize;
+@@ -801,7 +812,9 @@ void MultiContentsView::UpdateContentsBorderAndOverlay() {
+         contents_container_view->contents_view() == GetActiveContentsView();
+     contents_container_view->SetRoundedCorners(
+         is_in_split
+-            ? kSplitViewContentRoundedCorners
++            ? (bro::IsToolbarInSidebar(browser_view_)
++                   ? gfx::RoundedCornersF(bro::tokens::kRadiusWebZone)
++                   : kSplitViewContentRoundedCorners)
+             : (is_active ? GetBackgroundRadii() : gfx::RoundedCornersF()));
+     contents_container_view->UpdateBorderAndOverlay(
+         is_in_split, is_active, is_active && active_contents_view_highlighted_);

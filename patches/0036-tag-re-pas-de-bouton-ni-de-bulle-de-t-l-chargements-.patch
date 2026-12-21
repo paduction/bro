@@ -1,0 +1,61 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Bro <contact@browith.me>
+Date: Wed, 28 Oct 2026 10:22:14 +0100
+Subject: [PATCH] =?UTF-8?q?=C3=89tag=C3=A8re=20:=20pas=20de=20bouton=20ni?=
+ =?UTF-8?q?=20de=20bulle=20de=20t=C3=A9l=C3=A9chargements=20Chromium?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Les téléchargements s'affichent dans l'étagère de la barre latérale
+(bro/browser/ui/shelf.h).
+
+diff --git a/chrome/browser/ui/views/download/bubble/download_toolbar_ui_controller.cc b/chrome/browser/ui/views/download/bubble/download_toolbar_ui_controller.cc
+index 10b7682418b0d..f03c957f95c59 100644
+--- a/chrome/browser/ui/views/download/bubble/download_toolbar_ui_controller.cc
++++ b/chrome/browser/ui/views/download/bubble/download_toolbar_ui_controller.cc
+@@ -144,11 +144,8 @@ void DownloadToolbarUIController::TearDownPreBrowserWindowDestruction() {
+ }
+ 
+ void DownloadToolbarUIController::Show() {
+-  auto* container = GetPinnedToolbarActions(browser_view_);
+-  if (!container) {
+-    return;
+-  }
+-  container->ShowActionEphemerallyInToolbar(kActionShowDownloads, true);
++  // Bro: downloads show on the sidebar's shelf (bro/browser/ui/shelf.h), not
++  // as a button that comes in the toolbar.
+ }
+ 
+ void DownloadToolbarUIController::Hide() {
+@@ -286,17 +283,8 @@ void DownloadToolbarUIController::OpenSecuritySubpage(
+ // we do not show the partial view. If the partial view is already showing,
+ // there is nothing to do here, the controller should update the partial view.
+ void DownloadToolbarUIController::ShowDetails() {
+-  if (bubble_delegate_ || pending_bubble_) {
+-    return;
+-  }
+-  base::TimeDelta delay = GetAutoCloseDelay();
+-  if (use_auto_close_bubble_timer_ && !delay.is_max()) {
+-    auto_close_bubble_timer_.Start(
+-        FROM_HERE, delay,
+-        base::BindRepeating(&DownloadToolbarUIController::AutoClosePartialView,
+-                            base::Unretained(this)));
+-  }
+-  ShowBubble(DownloadBubbleMode::kPartial);
++  // Bro: no bubble either; the shelf shows the download, and what needs a
++  // decision about it.
+ }
+ 
+ void DownloadToolbarUIController::HideDetails() {
+@@ -514,7 +502,9 @@ void DownloadToolbarUIController::ShowPendingDownloadStartedAnimation() {
+     return;
+   }
+   // Animation cleans itself up after it's done.
+-  if (auto* button = GetDownloadsButton(browser_view_)) {
++  // Bro: not toward the hidden button.
++  auto* button = GetDownloadsButton(browser_view_);
++  if (button && button->IsShowing()) {
+     new DownloadBubbleStartedAnimationViews(
+         web_contents, button->GetBoundsInScreen(),
+         button->GetColor(kColorDownloadToolbarButtonAnimationForeground),

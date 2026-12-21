@@ -1,0 +1,188 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Bro <contact@browith.me>
+Date: Mon, 26 Oct 2026 08:57:57 +0100
+Subject: [PATCH] =?UTF-8?q?Anti-pub=20:=20publicit=C3=A9s,=20traqueurs=20e?=
+ =?UTF-8?q?t=20cadres=20bloqu=C3=A9s?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Chaque règle garde la liste dont elle vient (id de la règle indexée : 1
+publicités, 2 traqueurs ; le convertisseur marque les règles d'une liste
+« privacy »). Le filtre compte à part les traqueurs et les scripts bloqués, et
+le gestionnaire de throttles signale à Bro les cadres (iframes) bloqués.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
+diff --git a/components/subresource_filter/content/browser/content_subresource_filter_throttle_manager.cc b/components/subresource_filter/content/browser/content_subresource_filter_throttle_manager.cc
+index def1c11db2b7a..d61b0ca024910 100644
+--- a/components/subresource_filter/content/browser/content_subresource_filter_throttle_manager.cc
++++ b/components/subresource_filter/content/browser/content_subresource_filter_throttle_manager.cc
+@@ -576,6 +576,12 @@ void ContentSubresourceFilterThrottleManager::OnChildFrameNavigationEvaluated(
+ 
+   ad_evidence.UpdateFilterListResult(
+       InterpretLoadPolicyAsEvidence(load_policy));
++
++  // Bro: a blocked frame (an ad's iframe) counts for the page showing it.
++  if (load_policy == LoadPolicy::DISALLOW && bro::adblock::IsActive()) {
++    bro::adblock::OnFrameDisallowed(
++        navigation_handle->GetParentFrameOrOuterDocument());
++  }
+ }
+ 
+ namespace {
+@@ -884,8 +890,11 @@ void ContentSubresourceFilterThrottleManager::FrameIsAd() {
+ 
+ void ContentSubresourceFilterThrottleManager::SetDocumentLoadStatistics(
+     mojom::DocumentLoadStatisticsPtr statistics) {
+-  bro::adblock::OnLoadsDisallowed(&receiver_.CurrentTargetFrame(),
+-                                  statistics->num_loads_disallowed);
++  bro::adblock::OnLoadsDisallowed(
++      &receiver_.CurrentTargetFrame(),
++      {.total = statistics->num_loads_disallowed,
++       .trackers = statistics->bro_num_trackers_disallowed,
++       .scripts = statistics->bro_num_scripts_disallowed});
+   if (statistics_) {
+     statistics_->OnDocumentLoadStatistics(*statistics);
+   }
+diff --git a/components/subresource_filter/core/common/document_subresource_filter.cc b/components/subresource_filter/core/common/document_subresource_filter.cc
+index e6ce194c0032d..33a52b93e407b 100644
+--- a/components/subresource_filter/core/common/document_subresource_filter.cc
++++ b/components/subresource_filter/core/common/document_subresource_filter.cc
+@@ -108,6 +108,13 @@ LoadPolicy DocumentSubresourceFilter::GetLoadPolicy(
+     if (activation_state_.activation_level ==
+         mojom::ActivationLevel::kEnabled) {
+       ++statistics_.num_loads_disallowed;
++      // Bro: what was blocked, for its shield (see proto::UrlRule::bro_list).
++      if (rule && rule->id() == 2) {
++        ++statistics_.bro_num_trackers_disallowed;
++      }
++      if (subresource_type == url_pattern_index::proto::ELEMENT_TYPE_SCRIPT) {
++        ++statistics_.bro_num_scripts_disallowed;
++      }
+       return LoadPolicy::DISALLOW;
+     } else if (activation_state_.activation_level ==
+                mojom::ActivationLevel::kDryRun) {
+diff --git a/components/subresource_filter/core/mojom/subresource_filter.mojom b/components/subresource_filter/core/mojom/subresource_filter.mojom
+index d62d0b015e4d2..a90964618fc4e 100644
+--- a/components/subresource_filter/core/mojom/subresource_filter.mojom
++++ b/components/subresource_filter/core/mojom/subresource_filter.mojom
+@@ -112,6 +112,11 @@ struct DocumentLoadStatistics {
+   int32 num_loads_matching_rules = 0;
+   int32 num_loads_disallowed = 0;
+ 
++  // Bro: of the disallowed loads, those blocked by a tracker list's rule,
++  // and the scripts (the shield estimates the memory saved).
++  int32 bro_num_trackers_disallowed = 0;
++  int32 bro_num_scripts_disallowed = 0;
++
+   // Total time spent in GetLoadPolicy() calls evaluating subresource loads.
+   mojo_base.mojom.TimeDelta evaluation_total_wall_duration;
+   mojo_base.mojom.TimeDelta evaluation_total_cpu_duration;
+diff --git a/components/subresource_filter/tools/ruleset_converter/rule_stream.cc b/components/subresource_filter/tools/ruleset_converter/rule_stream.cc
+index ee73e4f7cc5ce..a5a9dde8b99e4 100644
+--- a/components/subresource_filter/tools/ruleset_converter/rule_stream.cc
++++ b/components/subresource_filter/tools/ruleset_converter/rule_stream.cc
+@@ -392,7 +392,8 @@ static_assert(!(kChrome54To58ElementTypes &
+ bool TransferRules(RuleInputStream* input,
+                    RuleOutputStream* url_rules_output,
+                    RuleOutputStream* style_rules_output,
+-                   int chrome_version) {
++                   int chrome_version,
++                   uint32_t bro_list) {
+   while (true) {
+     auto rule_type = input->FetchNextRule();
+     if (rule_type == url_pattern_index::proto::RULE_TYPE_UNSPECIFIED) {
+@@ -404,6 +405,9 @@ bool TransferRules(RuleInputStream* input,
+           break;
+         }
+         url_pattern_index::proto::UrlRule url_rule = input->GetUrlRule();
++        if (bro_list) {
++          url_rule.set_bro_list(bro_list);
++        }
+         if (!DeleteUrlRuleOrAmend(&url_rule, chrome_version)) {
+           url_rules_output->PutUrlRule(url_rule);
+         }
+diff --git a/components/subresource_filter/tools/ruleset_converter/rule_stream.h b/components/subresource_filter/tools/ruleset_converter/rule_stream.h
+index 96a5d1579d686..e3c1fe77a7a25 100644
+--- a/components/subresource_filter/tools/ruleset_converter/rule_stream.h
++++ b/components/subresource_filter/tools/ruleset_converter/rule_stream.h
+@@ -5,6 +5,7 @@
+ #ifndef COMPONENTS_SUBRESOURCE_FILTER_TOOLS_RULESET_CONVERTER_RULE_STREAM_H_
+ #define COMPONENTS_SUBRESOURCE_FILTER_TOOLS_RULESET_CONVERTER_RULE_STREAM_H_
+ 
++#include <cstdint>
+ #include <istream>
+ #include <memory>
+ #include <ostream>
+@@ -78,10 +79,12 @@ class RuleOutputStream {
+ // filtered out so that the output ruleset can be consumed by Chrome clients as
+ // early as the specified |chrome_version|. A value of 0 indicates that the
+ // ruleset should remain intact.
++// Bro: URL rules are tagged with `bro_list` (see proto::UrlRule) when set.
+ bool TransferRules(RuleInputStream* input,
+                    RuleOutputStream* url_rules_output,
+                    RuleOutputStream* style_rules_output,
+-                   int chrome_version = 0);
++                   int chrome_version = 0,
++                   uint32_t bro_list = 0);
+ 
+ // This function is used by TransferRules to amend a stream of UrlRules
+ // according to the given |lowest_chrome_version| which uses the produced
+diff --git a/components/subresource_filter/tools/ruleset_converter/ruleset_converter.cc b/components/subresource_filter/tools/ruleset_converter/ruleset_converter.cc
+index 3d4b808e6be7e..f354d1f63aae1 100644
+--- a/components/subresource_filter/tools/ruleset_converter/ruleset_converter.cc
++++ b/components/subresource_filter/tools/ruleset_converter/ruleset_converter.cc
+@@ -10,6 +10,7 @@
+ #include <string_view>
+ 
+ #include "base/check.h"
++#include "base/strings/string_util.h"
+ #include "base/files/file_util.h"
+ #include "base/strings/string_number_conversions.h"
+ #include "base/strings/string_split.h"
+@@ -69,8 +70,15 @@ bool RulesetConverter::Convert() {
+                                         std::ios::binary | std::ios::in),
+         input_format_);
+     CHECK(input_stream);
++    // Bro: rules of a privacy list (EasyPrivacy) block trackers, the others
++    // ads.
++    const uint32_t bro_list =
++        base::ToLowerASCII(path.BaseName().AsUTF8Unsafe()).find("privacy") !=
++                std::string::npos
++            ? 2
++            : 1;
+     CHECK(TransferRules(input_stream.get(), primary_output.get(),
+-                        style_rules_output, chrome_version_));
++                        style_rules_output, chrome_version_, bro_list));
+   }
+ 
+   if (primary_output) {
+diff --git a/components/url_pattern_index/proto/rules.proto b/components/url_pattern_index/proto/rules.proto
+index 760ac38f001e8..a942b72267db8 100644
+--- a/components/url_pattern_index/proto/rules.proto
++++ b/components/url_pattern_index/proto/rules.proto
+@@ -172,6 +172,10 @@ message UrlRule {
+   // thereof). If the list is empty, the rule applies to requests to all
+   // domains.
+   repeated DomainListItem request_domains = 11;
++
++  // Bro: the filter list the rule comes from (1: ads, 2: trackers), kept in
++  // the indexed rule's id so the shield can tell what it blocked.
++  optional uint32 bro_list = 100;
+ }
+ 
+ // Element hiding rule based on a CSS selector. Corresponds to RULE_TYPE_STYLE.
+diff --git a/components/url_pattern_index/url_pattern_index.cc b/components/url_pattern_index/url_pattern_index.cc
+index ccb2c25bf21d0..3d94274550483 100644
+--- a/components/url_pattern_index/url_pattern_index.cc
++++ b/components/url_pattern_index/url_pattern_index.cc
+@@ -186,7 +186,7 @@ class UrlRuleFlatBufferConverter {
+         activation_types_, url_pattern_type_, anchor_left_, anchor_right_,
+         initiator_domains_included_offset, initiator_domains_excluded_offset,
+         request_domains_included_offset, request_domains_excluded_offset,
+-        url_pattern_offset);
++        url_pattern_offset, /*id=*/rule_->bro_list());
+   }
+ 
+  private:

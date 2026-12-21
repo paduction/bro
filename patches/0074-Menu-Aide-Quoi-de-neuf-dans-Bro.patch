@@ -1,0 +1,54 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Bro <contact@browith.me>
+Date: Sun, 20 Dec 2026 01:16:39 +0100
+Subject: [PATCH] =?UTF-8?q?Menu=20Aide=20:=20=C2=AB=20Quoi=20de=20neuf=20d?=
+ =?UTF-8?q?ans=20Bro=20=C2=BB?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
+diff --git a/chrome/app/chrome_command_ids.h b/chrome/app/chrome_command_ids.h
+index ae3f09bdd82ea..6f6d39a5a1175 100644
+--- a/chrome/app/chrome_command_ids.h
++++ b/chrome/app/chrome_command_ids.h
+@@ -109,6 +109,7 @@
+ #define IDC_BRO_LITTLE_BRO              34842
+ #define IDC_BRO_TOGGLE_TOOLBAR          34843
+ #define IDC_BRO_TOGGLE_DEV_MODE         34844
++#define IDC_BRO_NEWS                    34845
+ #define IDC_BRO_SPACE_1                 34850
+ #define IDC_BRO_SPACE_9                 34858
+ #define IDC_BRO_NEXT_SPACE              34859
+diff --git a/chrome/browser/ui/cocoa/main_menu_builder.mm b/chrome/browser/ui/cocoa/main_menu_builder.mm
+index 5c56df581e3bb..c5948b26cc831 100644
+--- a/chrome/browser/ui/cocoa/main_menu_builder.mm
++++ b/chrome/browser/ui/cocoa/main_menu_builder.mm
+@@ -736,15 +736,22 @@
+           .Build();
+   // clang-format on
+ 
+-  // Bro: its onboarding, to see it again (IDC_BRO_ONBOARDING, run by the
+-  // window's sidebar).
++  // Bro: what's new and its onboarding, to see them again (IDC_BRO_NEWS,
++  // IDC_BRO_ONBOARDING, run by the window's sidebar).
++  NSMenuItem* news = [[NSMenuItem alloc]
++      initWithTitle:base::SysUTF16ToNSString(
++                        bro::Tr(u"Quoi de neuf dans Bro"))
++             action:@selector(commandDispatch:)
++      keyEquivalent:@""];
++  news.tag = IDC_BRO_NEWS;
++  [item.submenu insertItem:news atIndex:0];
+   NSMenuItem* tour = [[NSMenuItem alloc]
+       initWithTitle:base::SysUTF16ToNSString(bro::Tr(u"Visite de Bro"))
+              action:@selector(commandDispatch:)
+       keyEquivalent:@""];
+   tour.tag = IDC_BRO_ONBOARDING;
+-  [item.submenu insertItem:tour atIndex:0];
+-  [item.submenu insertItem:[NSMenuItem separatorItem] atIndex:1];
++  [item.submenu insertItem:tour atIndex:1];
++  [item.submenu insertItem:[NSMenuItem separatorItem] atIndex:2];
+ 
+   nsapp.helpMenu = item.submenu;
+   return item;

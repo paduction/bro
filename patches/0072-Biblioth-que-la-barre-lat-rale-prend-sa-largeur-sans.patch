@@ -1,0 +1,63 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Bro <contact@browith.me>
+Date: Sun, 20 Dec 2026 00:05:28 +0100
+Subject: [PATCH] =?UTF-8?q?Biblioth=C3=A8que=20:=20la=20barre=20lat=C3=A9r?=
+ =?UTF-8?q?ale=20prend=20sa=20largeur,=20sans=20changer=20celle=20de=20l'u?=
+ =?UTF-8?q?tilisateur?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
+diff --git a/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.cc b/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.cc
+index 015121a659c98..be98794d9a845 100644
+--- a/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.cc
++++ b/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.cc
+@@ -984,8 +984,12 @@ BrowserViewTabbedLayoutImpl::CalculateProposedLayout(
+       // by its float amount, at its full width.
+       if (const int float_amount = bro::SidebarFloatAmount(
+               views().vertical_tab_strip_region_view)) {
++        const int own_width =
++            bro::SidebarWidth(views().vertical_tab_strip_region_view);
+         const int width =
+-            views().vertical_tab_strip_region_view->uncollapsed_width();
++            own_width
++                ? own_width
++                : views().vertical_tab_strip_region_view->uncollapsed_width();
+         const int hidden_x = -width - bro::kSidebarFloatMargin;
+         vertical_tab_strip_bounds = gfx::Rect(
+             params.visual_client_area.x() +
+diff --git a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
+index d4bd73ece9e0c..99cbce63957c4 100644
+--- a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
++++ b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
+@@ -4,6 +4,7 @@
+ 
+ #include "chrome/browser/ui/views/frame/vertical_tab_strip_region_view.h"
+ 
++#include "bro/browser/ui/sidebar_state.h"
+ #include "bro/browser/ui/sidebar_view.h"
+ 
+ #include <algorithm>
+@@ -563,6 +564,11 @@ gfx::Size VerticalTabStripRegionView::GetMinimumSize() const {
+ gfx::Size VerticalTabStripRegionView::CalculatePreferredSize(
+     const views::SizeBounds& available_size) const {
+   auto size = BaseTabStripRegionView::CalculatePreferredSize(available_size);
++  // Bro: the library has its own width.
++  if (const int width = bro::SidebarWidth(this)) {
++    size.set_width(width);
++    return size;
++  }
+   const auto* controller =
+       BrowserAnimationController::From(browser_view()->browser());
+   const auto motion =
+@@ -1002,7 +1008,7 @@ gfx::Rect VerticalTabStripRegionView::GetTabStripDraggableBounds() const {
+ bool VerticalTabStripRegionView::ShouldShowResizeArea() const {
+   CHECK(state_controller_);
+   CHECK(resize_area_);
+-  if (organizer_panel_show_percent_ > 0.0) {
++  if (organizer_panel_show_percent_ > 0.0 || bro::SidebarWidth(this)) {
+     return false;
+   }
+   const bool collapsed = state_controller_->GetCollapseState() !=

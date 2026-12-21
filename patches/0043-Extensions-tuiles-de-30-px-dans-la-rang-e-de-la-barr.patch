@@ -1,0 +1,65 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Bro <contact@browith.me>
+Date: Sun, 1 Nov 2026 22:19:38 +0100
+Subject: [PATCH] =?UTF-8?q?Extensions=20:=20tuiles=20de=2030=20px=20dans?=
+ =?UTF-8?q?=20la=20rang=C3=A9e=20de=20la=20barre=20lat=C3=A9rale,=20menu?=
+ =?UTF-8?q?=20en=20=C2=AB=20=C2=B7=C2=B7=C2=B7=20=C2=BB?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Les extensions sont dans la rangée de la barre latérale de Bro (la barre
+d'outils est cachée) : tuiles de 30 px à 2 px d'écart, comme sur la
+maquette ; le bouton du menu des extensions, au bout de la rangée, prend
+l'icône « ··· » (la grille est le bouton qui montre la rangée).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
+diff --git a/chrome/browser/ui/extensions/extensions_toolbar_view_model.cc b/chrome/browser/ui/extensions/extensions_toolbar_view_model.cc
+index f246fcb204075..cac4d8d4be651 100644
+--- a/chrome/browser/ui/extensions/extensions_toolbar_view_model.cc
++++ b/chrome/browser/ui/extensions/extensions_toolbar_view_model.cc
+@@ -174,9 +174,9 @@ const gfx::VectorIcon& ExtensionsToolbarViewModel::GetToolbarButtonIcon(
+     ExtensionsToolbarButtonState state) {
+   switch (state) {
+     case ExtensionsToolbarButtonState::kDefault:
+-      // Bro: the design's extensions button (the other states keep
+-      // Chromium's icons: they tell about site access).
+-      return bro::kExtensionsIcon;
++      // Bro: the "···" ending the sidebar's extensions row (the other
++      // states keep Chromium's icons: they tell about site access).
++      return bro::kExtensionsMenuIcon;
+     case ExtensionsToolbarButtonState::kAllExtensionsBlocked:
+       return features::IsRoundedIconsEnabled()
+                  ? vector_icons::kChromeExtensionOffIcon
+diff --git a/chrome/browser/ui/views/extensions/extensions_toolbar_desktop.cc b/chrome/browser/ui/views/extensions/extensions_toolbar_desktop.cc
+index 462ab5bd506ae..3ea57151dc485 100644
+--- a/chrome/browser/ui/views/extensions/extensions_toolbar_desktop.cc
++++ b/chrome/browser/ui/views/extensions/extensions_toolbar_desktop.cc
+@@ -255,8 +255,9 @@ ExtensionsToolbarDesktop::ExtensionsToolbarDesktop(
+       break;
+   }
+ 
++  // Bro: 2 px apart, as the mockup's tiles.
+   GetTargetLayoutManager()->SetDefault(views::kMarginsKey,
+-                                       gfx::Insets::VH(0, 2));
++                                       gfx::Insets::VH(0, 1));
+ 
+   UpdateControlsVisibility();
+ 
+@@ -726,12 +727,9 @@ views::LabelButton* ExtensionsToolbarDesktop::GetOverflowReferenceView() const {
+ }
+ 
+ gfx::Size ExtensionsToolbarDesktop::GetToolbarActionSize() {
+-  constexpr gfx::Size kDefaultSize(28, 28);
+-  BrowserView* const browser_view =
+-      BrowserView::GetBrowserViewForBrowser(browser_);
+-  return browser_view
+-             ? browser_view->toolbar_button_provider()->GetToolbarButtonSize()
+-             : kDefaultSize;
++  // Bro: the extensions sit in the sidebar's row, as the mockup's 30 px
++  // tiles (the toolbar they came from is hidden).
++  return gfx::Size(30, 30);
+ }
+ 
+ void ExtensionsToolbarDesktop::MovePinnedActionBy(const std::string& action_id,

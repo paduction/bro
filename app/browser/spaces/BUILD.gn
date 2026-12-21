@@ -1,0 +1,113 @@
+# Spaces model. Dependency-light on purpose: Chromium's session and prefs code
+# (in //chrome/browser) call into it.
+
+source_set("registry") {
+  sources = [
+    "tab_space_registry.cc",
+    "tab_space_registry.h",
+  ]
+  deps = [
+    "//base",
+    "//components/tabs:public",
+    "//content/public/browser",
+  ]
+}
+
+source_set("prefs") {
+  sources = [
+    "archive.cc",
+    "archive.h",
+    "favorites.cc",
+    "favorites.h",
+    "layouts.cc",
+    "layouts.h",
+    "link_rules.cc",
+    "link_rules.h",
+    "notification_count.cc",
+    "notification_count.h",
+    "pinned_entries.cc",
+    "pinned_entries.h",
+    "spaces_prefs.cc",
+    "spaces_prefs.h",
+  ]
+  public_deps = [
+    "//base",
+    "//skia",
+  ]
+  deps = [
+    "//bro/browser/boosts:rules",
+    "//bro/browser/shortcuts:prefs",
+    "//bro/browser/ui:strings",
+    "//components/pref_registry",
+    "//components/prefs",
+    "//ui/gfx/geometry",
+    "//url",
+  ]
+}
+
+# Where the other browsers' files are looked for.
+source_set("import_root") {
+  sources = [
+    "import_root.cc",
+    "import_root.h",
+  ]
+  public_deps = [ "//base" ]
+}
+
+# Arc's sidebar, read for "Importer depuis Arc".
+source_set("arc_import") {
+  sources = [
+    "arc_import.cc",
+    "arc_import.h",
+  ]
+  public_deps = [ ":prefs" ]
+  deps = [
+    ":import_root",
+    "//base",
+    "//bro/browser/ui:strings",
+  ]
+}
+
+# The other browsers' bookmarks and icons, read for "Importer les favoris".
+source_set("browser_import") {
+  sources = [
+    "browser_import.cc",
+    "browser_import.h",
+  ]
+  if (is_mac) {
+    sources += [ "browser_import_mac.mm" ]
+    frameworks = [
+      "AppKit.framework",
+      "Foundation.framework",
+    ]
+  }
+  public_deps = [
+    ":prefs",
+    "//url",
+  ]
+  deps = [
+    "//base",
+    "//bro/browser/ui:strings",
+    "//sql",
+  ]
+}
+
+# Separate Spaces' storage partitions. Dependency-light: Chromium's navigator
+# and session restore call it.
+source_set("partitions") {
+  sources = [
+    "space_partitions.cc",
+    "space_partitions.h",
+  ]
+  deps = [
+    ":prefs",
+    ":registry",
+    "//base",
+    "//components/prefs",
+    "//content/public/browser",
+    "//crypto",
+    "//net",
+    "//services/network/public/mojom",
+    "//url",
+  ]
+}

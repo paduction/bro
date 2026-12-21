@@ -1,0 +1,88 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Bro <contact@browith.me>
+Date: Tue, 27 Oct 2026 17:10:23 +0100
+Subject: [PATCH] =?UTF-8?q?Spaces=20s=C3=A9par=C3=A9s=20:=20chaque=20ongle?=
+ =?UTF-8?q?t=20dans=20la=20partition=20de=20stockage=20de=20son=20Space?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+
+diff --git a/chrome/browser/ui/BUILD.gn b/chrome/browser/ui/BUILD.gn
+index 0508ab2d3cfa7..cc294f0c91c03 100644
+--- a/chrome/browser/ui/BUILD.gn
++++ b/chrome/browser/ui/BUILD.gn
+@@ -487,6 +487,7 @@ if (!is_android) {
+     sources = [ "browser_tabrestore.cc" ]
+     public_deps = [ ":browser_tabrestore" ]
+     deps = [
++      "//bro/browser/spaces:partitions",
+       "//bro/browser/spaces:registry",
+       ":browser_window_header",
+       ":tab_ui_helper",
+diff --git a/chrome/browser/ui/browser_tabrestore.cc b/chrome/browser/ui/browser_tabrestore.cc
+index 22c001938d40a..cd1cf25744f4b 100644
+--- a/chrome/browser/ui/browser_tabrestore.cc
++++ b/chrome/browser/ui/browser_tabrestore.cc
+@@ -4,6 +4,7 @@
+ 
+ #include "chrome/browser/ui/browser_tabrestore.h"
+ 
++#include "bro/browser/spaces/space_partitions.h"
+ #include "bro/browser/spaces/tab_space_registry.h"
+ 
+ #include <map>
+@@ -74,6 +75,13 @@ std::unique_ptr<WebContents> CreateRestoredTab(
+       content::CreateMapWithDefaultSessionStorageNamespace(
+           browser->GetProfile(), session_storage_namespace);
+   WebContents::CreateParams create_params(browser->GetProfile());
++  // Bro: back in its Space's storage partition (separate Spaces).
++  if (selected_navigation >= 0 &&
++      static_cast<size_t>(selected_navigation) < navigations.size()) {
++    create_params.site_instance = bro::spaces::SiteInstanceForRestoredTab(
++        browser->GetProfile(), browser->GetProfile()->GetPrefs(), extra_data,
++        navigations[selected_navigation].virtual_url());
++  }
+   create_params.initially_hidden = initially_hidden;
+   create_params.desired_renderer_state =
+       WebContents::CreateParams::kNoRendererProcess;
+diff --git a/chrome/browser/ui/navigator/BUILD.gn b/chrome/browser/ui/navigator/BUILD.gn
+index 29e1385322f7f..e493af73a9b63 100644
+--- a/chrome/browser/ui/navigator/BUILD.gn
++++ b/chrome/browser/ui/navigator/BUILD.gn
+@@ -87,6 +87,7 @@ source_set("impl") {
+     ]
+ 
+     deps += [
++      "//bro/browser/spaces:partitions",
+       "//chrome/browser/apps/app_service",
+       "//chrome/browser/apps/link_capturing",
+       "//chrome/browser/ui:browser_init_state",
+diff --git a/chrome/browser/ui/navigator/browser_navigator.cc b/chrome/browser/ui/navigator/browser_navigator.cc
+index 3dd21b8a25d8f..a3767bc495056 100644
+--- a/chrome/browser/ui/navigator/browser_navigator.cc
++++ b/chrome/browser/ui/navigator/browser_navigator.cc
+@@ -21,6 +21,7 @@
+ #include "base/time/time.h"
+ #include "base/trace_event/trace_event.h"
+ #include "build/build_config.h"
++#include "bro/browser/spaces/space_partitions.h"
+ #include "chrome/browser/apps/app_service/web_contents_app_id_utils.h"
+ #include "chrome/browser/apps/link_capturing/link_capturing_tab_data.h"
+ #include "chrome/browser/browser_about_handler.h"
+@@ -584,6 +585,15 @@ std::unique_ptr<content::WebContents> CreateTargetContents(
+       params.opener ? params.opener->GetSiteInstance()
+                     : tab_util::GetSiteInstanceForNewTab(
+                           params.browser->GetProfile(), url);
++  // Bro: a new tab goes to its Space's storage partition (separate Spaces);
++  // with an opener, it shares the opener's.
++  if (!params.opener) {
++    if (scoped_refptr<content::SiteInstance> space_site_instance =
++            bro::spaces::SiteInstanceForNewTab(
++                params.browser, params.browser->GetProfile(), url)) {
++      initial_site_instance_for_new_contents = space_site_instance;
++    }
++  }
+ 
+   WebContents::CreateParams create_params(
+       params.browser->GetProfile(), initial_site_instance_for_new_contents);

@@ -1,0 +1,47 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Bro <contact@browith.me>
+Date: Wed, 28 Oct 2026 15:39:59 +0100
+Subject: [PATCH] =?UTF-8?q?Liens=20:=20param=C3=A8tres=20de=20pistage=20re?=
+ =?UTF-8?q?tir=C3=A9s=20des=20pages=20ouvertes?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+
+diff --git a/chrome/browser/BUILD.gn b/chrome/browser/BUILD.gn
+index 5ad48a2c14c36..783cf1db3fd2c 100644
+--- a/chrome/browser/BUILD.gn
++++ b/chrome/browser/BUILD.gn
+@@ -1046,6 +1046,7 @@ source_set("core") {
+     ":active_use_util",
+     ":after_startup_task_utils",
+     "//bro/browser/adblock",
++    "//bro/browser/privacy:link_cleaner",
+     ":bad_message",
+     ":browser_about_handler",
+     ":browser_features",
+diff --git a/chrome/browser/chrome_content_browser_client.cc b/chrome/browser/chrome_content_browser_client.cc
+index 1289aceab092f..2246f282134c1 100644
+--- a/chrome/browser/chrome_content_browser_client.cc
++++ b/chrome/browser/chrome_content_browser_client.cc
+@@ -15,6 +15,7 @@
+ #include <utility>
+ #include <vector>
+ 
++#include "bro/browser/privacy/link_cleaner.h"
+ #include "base/base_switches.h"
+ #include "base/byte_size.h"
+ #include "base/check.h"
+@@ -6297,6 +6298,12 @@ ChromeContentBrowserClient::CreateURLLoaderThrottles(
+   ChromeNavigationUIData* chrome_navigation_ui_data =
+       static_cast<ChromeNavigationUIData*>(navigation_ui_data);
+ 
++  // Bro: the tracking parameters out of the pages opened.
++  if (auto link_cleaner =
++          bro::privacy::LinkCleanerThrottle::MaybeCreate(request)) {
++    result.push_back(std::move(link_cleaner));
++  }
++
+ #if BUILDFLAG(SAFE_BROWSING_AVAILABLE)
+   if (auto safe_browsing_throttle = MaybeCreateSafeBrowsingURLLoaderThrottle(
+           request, browser_context, wc_getter, frame_tree_node_id,

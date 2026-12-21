@@ -1,0 +1,42 @@
+# The Mac's sync probe (docs/SYNC.md, S0, S2): CloudProbe in a small Mac app,
+# and a test device (`--device …`) syncing a Mac-like state with BroSync,
+# signed for development (Xcode makes its profile), CloudKit's Development
+# environment. Bro.app itself is signed Developer ID (Production only).
+#   cd ios/Tools/SyncProbe && xcodegen generate && xcodebuild … (scripts/sync-probe.sh)
+name: SyncProbe
+options:
+  deploymentTarget:
+    macOS: "15.0"
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    DEVELOPMENT_TEAM: 8QBKXJWZN4
+    CODE_SIGN_STYLE: Automatic
+packages:
+  BroKit:
+    path: ../../Packages/BroKit
+targets:
+  SyncProbe:
+    type: application
+    platform: macOS
+    sources: [SyncProbe]
+    dependencies:
+      - package: BroKit
+        product: BroKit
+      - package: BroKit
+        product: BroSync
+    info:
+      path: SyncProbe/Info.plist
+      properties:
+        LSUIElement: true
+    entitlements:
+      path: SyncProbe/SyncProbe.entitlements
+      properties:
+        com.apple.developer.icloud-container-identifiers: [iCloud.app.bro.Bro]
+        com.apple.developer.icloud-services: [CloudKit]
+    settings:
+      base:
+        # The same identifier as Bro: the container belongs to it.
+        PRODUCT_BUNDLE_IDENTIFIER: app.bro.Bro
+        PRODUCT_NAME: SyncProbe
+        ENABLE_HARDENED_RUNTIME: YES

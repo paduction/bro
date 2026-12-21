@@ -1,0 +1,94 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Bro <contact@browith.me>
+Date: Sat, 19 Dec 2026 09:56:09 +0100
+Subject: [PATCH] =?UTF-8?q?Anti-pub=20:=20listes=20mises=20=C3=A0=20jour?=
+ =?UTF-8?q?=20et=20=C2=AB=20Mes=20filtres=20=C2=BB,=20compil=C3=A9es=20dan?=
+ =?UTF-8?q?s=20un=20processus=20=C3=A0=20part,=20r=C3=A8gles=20cosm=C3=A9t?=
+ =?UTF-8?q?iques=20dans=20les=20pages?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
+diff --git a/chrome/browser/browser_process_impl.cc b/chrome/browser/browser_process_impl.cc
+index d2ed6a067ca25..d5d32a44804f2 100644
+--- a/chrome/browser/browser_process_impl.cc
++++ b/chrome/browser/browser_process_impl.cc
+@@ -1918,7 +1918,8 @@ void BrowserProcessImpl::CreateSubresourceFilterRulesetService() {
+           user_data_dir,
+           subresource_filter::SafeBrowsingRulesetPublisher::Factory());
+   // Bro: its ad blocker activates the filter everywhere, with its own rules.
+-  bro::adblock::Start(subresource_filter_ruleset_service_.get());
++  bro::adblock::Start(subresource_filter_ruleset_service_.get(),
++                      user_data_dir);
+ }
+ 
+ #if !BUILDFLAG(IS_ANDROID)
+diff --git a/chrome/renderer/chrome_content_renderer_client.cc b/chrome/renderer/chrome_content_renderer_client.cc
+index 866626336f726..5436e1a222921 100644
+--- a/chrome/renderer/chrome_content_renderer_client.cc
++++ b/chrome/renderer/chrome_content_renderer_client.cc
+@@ -117,6 +117,7 @@
+ #include "components/spellcheck/spellcheck_buildflags.h"
+ #include "components/subresource_filter/content/renderer/subresource_filter_agent.h"
+ #include "bro/renderer/adblock/cosmetic_agent.h"
++#include "bro/renderer/adblock/cosmetic_rules_store.h"
+ #include "components/subresource_filter/content/renderer/unverified_ruleset_dealer.h"
+ #include "components/subresource_filter/core/common/common_features.h"
+ #include "components/surface_embed/common/features.h"
+@@ -495,6 +496,8 @@ void ChromeContentRendererClient::RenderThreadStarted() {
+ 
+   thread->AddObserver(chrome_observer_.get());
+   thread->AddObserver(subresource_filter_ruleset_dealer_.get());
++  // Bro: the ad blocker's cosmetic rules, sent by the browser.
++  bro::adblock::CosmeticRulesStore::Create(thread);
+ #if BUILDFLAG(SAFE_BROWSING_AVAILABLE)
+   thread->AddObserver(phishing_model_setter_.get());
+ #endif
+diff --git a/chrome/utility/BUILD.gn b/chrome/utility/BUILD.gn
+index e5b851a44d644..182d93cdd49aa 100644
+--- a/chrome/utility/BUILD.gn
++++ b/chrome/utility/BUILD.gn
+@@ -31,6 +31,7 @@ static_library("utility") {
+   public_deps = []
+   deps = [
+     "//base",
++    "//bro/adblock/service",
+     "//build:chromeos_buildflags",
+     "//chrome:resources",
+     "//chrome:strings",
+diff --git a/chrome/utility/services.cc b/chrome/utility/services.cc
+index 648d54cb843e8..2996a1fd7b98b 100644
+--- a/chrome/utility/services.cc
++++ b/chrome/utility/services.cc
+@@ -7,6 +7,7 @@
+ #include <memory>
+ #include <utility>
+ 
++#include "bro/adblock/service/filter_compiler_service.h"
+ #include "build/build_config.h"
+ #include "chrome/common/request_header_integrity/buildflags.h"
+ #include "chrome/services/file_util/buildflags.h"
+@@ -166,6 +167,13 @@ auto RunFilePatcher(mojo::PendingReceiver<patch::mojom::FilePatcher> receiver) {
+   return std::make_unique<patch::FilePatcherImpl>(std::move(receiver));
+ }
+ 
++// Bro: compiles the ad blocker's filter lists.
++auto RunBroFilterCompiler(
++    mojo::PendingReceiver<bro::adblock::mojom::FilterCompiler> receiver) {
++  return std::make_unique<bro::adblock::FilterCompilerService>(
++      std::move(receiver));
++}
++
+ auto RunUnzipper(mojo::PendingReceiver<unzip::mojom::Unzipper> receiver) {
+   return std::make_unique<unzip::UnzipperImpl>(std::move(receiver));
+ }
+@@ -515,6 +523,7 @@ void RegisterElevatedMainThreadServices(mojo::ServiceFactory& services) {
+ void RegisterMainThreadServices(mojo::ServiceFactory& services) {
+   services.Add(RunFilePatcher);
+   services.Add(RunUnzipper);
++  services.Add(RunBroFilterCompiler);
+   services.Add(RunCSVPasswordParser);
+   services.Add(ContentBookmarkParser);
+   services.Add(RunPassageEmbeddingsService);

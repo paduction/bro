@@ -1,0 +1,130 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Bro <contact@browith.me>
+Date: Sun, 25 Oct 2026 17:10:51 +0100
+Subject: [PATCH] =?UTF-8?q?Style=20:=20zone=20web=20arrondie=20pos=C3=A9e?=
+ =?UTF-8?q?=20sur=20le=20mat=C3=A9riau=20de=20la=20barre?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+En mode barre latérale Bro (hors plein écran), la page est en retrait de
+8 px en haut, à droite et en bas, avec des coins de 10 px.
+
+diff --git a/chrome/browser/ui/views/frame/BUILD.gn b/chrome/browser/ui/views/frame/BUILD.gn
+index 638a2d77f2250..bdba6142370d4 100644
+--- a/chrome/browser/ui/views/frame/BUILD.gn
++++ b/chrome/browser/ui/views/frame/BUILD.gn
+@@ -1993,6 +1993,7 @@ if (is_mac) {
+       ":glass_frame_service",
+       "//base",
+       "//base:i18n",
++      "//bro/browser/ui:sidebar_state",
+       "//chrome/app:command_ids",
+       "//chrome/app:generated_resources",
+       "//chrome/browser:app_controller_mac",
+@@ -3038,6 +3039,7 @@ source_set("browser_view_tabbed_layout_impl") {
+     ":vertical_tab_strip_background_blur_backdrop",
+     ":vertical_tab_strip_region_view",
+     "//base",
++    "//bro/browser/ui:design_tokens",
+     "//bro/browser/ui:sidebar_state",
+     "//build:buildflag_header_h",
+     "//chrome/browser/ui:layout_constants",
+diff --git a/chrome/browser/ui/views/frame/browser_native_widget_mac.mm b/chrome/browser/ui/views/frame/browser_native_widget_mac.mm
+index 261d99025282d..33d13b815a1b6 100644
+--- a/chrome/browser/ui/views/frame/browser_native_widget_mac.mm
++++ b/chrome/browser/ui/views/frame/browser_native_widget_mac.mm
+@@ -4,6 +4,8 @@
+ 
+ #import "chrome/browser/ui/views/frame/browser_native_widget_mac.h"
+ 
++#include "bro/browser/ui/sidebar_state.h"
++
+ #include <array>
+ 
+ #import "base/apple/foundation_util.h"
+@@ -321,7 +323,10 @@ - (NSTouchBar*)makeTouchBar {
+   // If vertical tabs are not being drawn (e.g. horizontal tab strip mode,
+   // popup/app windows, or window too narrow to render vertical tabs), the glass
+   // effect view spans the full window width without horizontal restriction.
+-  if (!browser_view_ || !browser_view_->ShouldDrawVerticalTabStrip()) {
++  // Bro: the sidebar material also surrounds the floating web zone, so the
++  // glass covers the whole window.
++  if (!browser_view_ || !browser_view_->ShouldDrawVerticalTabStrip() ||
++      bro::IsToolbarInSidebar(browser_view_)) {
+     return std::nullopt;
+   }
+ 
+diff --git a/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.cc b/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.cc
+index 923c2e099ef33..d2d32043e65ff 100644
+--- a/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.cc
++++ b/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.cc
+@@ -4,6 +4,7 @@
+ 
+ #include "chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.h"
+ 
++#include "bro/browser/ui/bro_design_tokens.h"
+ #include "bro/browser/ui/sidebar_state.h"
+ 
+ #include <algorithm>
+@@ -1012,9 +1013,11 @@ BrowserViewTabbedLayoutImpl::CalculateProposedLayout(
+                    views().browser_view)) {
+     gfx::Rect corner_bounds;
+     const double top_corner = layout_data_->vertical_tabs_top_corner();
++    // Bro: these corners join the sidebar to the toolbar, which Bro hides.
+     const bool top_corner_visible =
+         layout_data_->tab_strip_type == TabStripType::kVertical &&
+-        top_corner > 0.0;
++        top_corner > 0.0 &&
++        !bro::IsToolbarInSidebar(views().vertical_tab_strip_region_view);
+ 
+     // The top corner is drawn when the tabstrip goes all the way to the top.
+     if (top_corner_visible) {
+@@ -1037,7 +1040,8 @@ BrowserViewTabbedLayoutImpl::CalculateProposedLayout(
+     const double bottom_corner = layout_data_->vertical_tabs_bottom_corner();
+     const bool bottom_corner_visible =
+         layout_data_->tab_strip_type == TabStripType::kVertical &&
+-        bottom_corner > 0.0;
++        bottom_corner > 0.0 &&
++        !bro::IsToolbarInSidebar(views().vertical_tab_strip_region_view);
+     if (bottom_corner_visible) {
+       auto preferred =
+           views().vertical_tab_strip_bottom_corner->GetPreferredSize();
+@@ -1294,11 +1298,20 @@ BrowserViewTabbedLayoutImpl::CalculateProposedLayout(
+     content_right =
+         std::min(content_right, browser_params.visual_client_area.right());
+   }
++  gfx::Rect contents_bounds(content_left, params.visual_client_area.y(),
++                            content_right - content_left,
++                            params.visual_client_area.height());
++  // Bro: the web zone floats on the sidebar material.
++  const bool bro_web_zone =
++      bro::IsToolbarInSidebar(views().vertical_tab_strip_region_view) &&
++      !is_fullscreen(layout_data_->window_state);
++  if (bro_web_zone) {
++    contents_bounds.Inset(gfx::Insets::TLBR(bro::tokens::kWebZoneMargin, 0,
++                                            bro::tokens::kWebZoneMargin,
++                                            bro::tokens::kWebZoneMargin));
++  }
+   auto& contents_layout =
+-      layout.AddChild(views().multi_contents_view,
+-                      gfx::Rect(content_left, params.visual_client_area.y(),
+-                                content_right - content_left,
+-                                params.visual_client_area.height()));
++      layout.AddChild(views().multi_contents_view, contents_bounds);
+ 
+   // Maybe expand and clip the web contents to avoid issues during animation.
+   if (browser_animations::GetPanelAnimationType() ==
+@@ -1612,6 +1625,12 @@ void BrowserViewTabbedLayoutImpl::DoPostLayoutVisualAdjustments(
+     }
+     views().multi_contents_view->SetBackgroundRadii(content_corners);
+   }
++  // Bro: the web zone floats on the sidebar material, rounded all around.
++  if (bro::IsToolbarInSidebar(views().vertical_tab_strip_region_view) &&
++      !is_fullscreen(layout_data_->window_state)) {
++    views().multi_contents_view->SetBackgroundRadii(
++        gfx::RoundedCornersF(bro::tokens::kRadiusWebZone));
++  }
+ 
+   // Want to cut the vertical tabstrip and its decorations out of the top
+   // container in transparency mode.

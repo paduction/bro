@@ -1,0 +1,17 @@
+# Bro's privacy features that sit under Chromium's navigation.
+
+# Tracking parameters taken out of the links followed (link_cleaner.h).
+source_set("link_cleaner") {
+  sources = [
+    "link_cleaner.cc",
+    "link_cleaner.h",
+  ]
+  deps = [
+    "//base",
+    "//net",
+    "//services/network/public/cpp",
+    "//services/network/public/mojom",
+    "//third_party/blink/public/common",
+    "//url",
+  ]
+}

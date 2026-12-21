@@ -1,0 +1,167 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Bro <contact@browith.me>
+Date: Tue, 27 Oct 2026 00:37:11 +0100
+Subject: [PATCH] PiP : coins arrondis, commandes cliquables sur les bords
+
+
+diff --git a/chrome/browser/ui/views/overlay/video_overlay_window_views.cc b/chrome/browser/ui/views/overlay/video_overlay_window_views.cc
+index 0272c517ed56b..1e8f215cb1455 100644
+--- a/chrome/browser/ui/views/overlay/video_overlay_window_views.cc
++++ b/chrome/browser/ui/views/overlay/video_overlay_window_views.cc
+@@ -23,6 +23,7 @@
+ #include "base/strings/string_split.h"
+ #include "base/strings/utf_string_conversions.h"
+ #include "base/task/sequenced_task_runner.h"
++#include "base/no_destructor.h"
+ #include "base/time/time.h"
+ #include "base/timer/timer.h"
+ #include "build/build_config.h"
+@@ -120,6 +121,18 @@ constexpr gfx::Size kMinWindowSize(284, 160);
+ // Bro: the audio player (BroSetAudioMode), not resizable.
+ constexpr gfx::Size kBroAudioSize(340, 106);
+ 
++// Bro: the page whose PiP window just closed as the audio player. A window
++// it opens again soon after (a mix's next track) is the player again.
++struct BroAudioPage {
++  base::WeakPtr<content::WebContents> contents;
++  base::TimeTicks left;
++};
++BroAudioPage& BroLastAudioPage() {
++  static base::NoDestructor<BroAudioPage> page;
++  return *page;
++}
++constexpr base::TimeDelta kBroAudioPageMemory = base::Seconds(10);
++
+ constexpr int kOverlayBorderThickness = 10;
+ 
+ // Minimum padding between the overlay view, if shown, and the window.
+@@ -252,6 +265,12 @@ class OverlayWindowFrameView : public views::FrameView {
+     VideoOverlayWindowViews* window =
+         static_cast<VideoOverlayWindowViews*>(widget_);
+     if (window->ControlsHitTestContainsPoint(point)) {
++      // Bro: a control on an edge (the progress along the bottom) is
++      // clicked, not a resize; the corners still resize.
++      if (window_component == HTBOTTOM || window_component == HTTOP ||
++          window_component == HTLEFT || window_component == HTRIGHT) {
++        return HTCLIENT;
++      }
+       return window_component;
+     }
+ 
+@@ -887,11 +906,9 @@ void VideoOverlayWindowViews::UpdateControlsVisibility(bool is_visible,
+   //   * We are in the initial "show" period, or
+   //   * The overlay window does not meet the user interaction criteria and is
+   //   not trusted for media playback
+-  const bool title_is_visible =
+-      force_title_and_scrim_visible_.has_value()
+-          ? force_title_and_scrim_visible_.value()
+-          : wanted_visibility || initial_title_hide_timer_.IsRunning() ||
+-                !can_hide_title_and_scrim;
++  // Bro: never. Chromium's title (the site's icon and address) sits under
++  // Bro's "Retour à l'onglet"; Bro's controls name the page at the bottom.
++  const bool title_is_visible = false;
+ 
+   if (should_animate) {
+     // Animate the title and top scrim.
+@@ -1616,6 +1633,7 @@ void VideoOverlayWindowViews::OnRootViewReady() {
+   GetRootView()->SetPaintToLayer(ui::LAYER_TEXTURED);
+   GetRootView()->layer()->SetName("VideoOverlayWindowViews:RootView");
+   GetRootView()->layer()->SetMasksToBounds(true);
++  BroUpdateCornerRadius();
+ 
+   views::View* const contents_view = GetContentsView();
+   for (std::unique_ptr<views::View>& child : view_holder_) {
+@@ -1954,6 +1972,23 @@ gfx::Rect VideoOverlayWindowViews::BroLargeBounds() const {
+       width, height);
+ }
+ 
++void VideoOverlayWindowViews::BroUpdateCornerRadius() {
++#if !BUILDFLAG(IS_CHROMEOS)
++  // The prototype's corners (docs/design/etape-2): 12 px for the video, 14
++  // for the audio player and the large video; the window is transparent
++  // around them (macOS gives a frameless window square corners).
++  ui::Layer* layer = GetRootView() ? GetRootView()->layer() : nullptr;
++  if (!layer) {
++    return;
++  }
++  const bool large = bro_large_display_ != display::kInvalidDisplayId;
++  layer->SetFillsBoundsOpaquely(false);
++  layer->SetRoundedCornerRadius(
++      gfx::RoundedCornersF(bro_audio_mode_ || large ? 14 : 12));
++  layer->SetIsFastRoundedCorner(true);
++#endif
++}
++
+ void VideoOverlayWindowViews::BroShowLarge(int64_t display_id) {
+   if (!native_widget() ||
+       (display_id == bro_large_display_ &&
+@@ -1976,6 +2011,7 @@ void VideoOverlayWindowViews::BroShowLarge(int64_t display_id) {
+     force_controls_visible_.reset();
+   }
+   OnSizeConstraintsChanged();
++  BroUpdateCornerRadius();
+   SetBounds(large ? BroLargeBounds() : bro_small_bounds_);
+   // Its screen chosen, the numbers follow.
+   bro_controls_->SetLargeMode(large);
+@@ -1997,6 +2033,7 @@ void VideoOverlayWindowViews::BroSetAudioMode(bool audio) {
+     SetLiveCaptionDialogVisibility(false);
+   }
+   bro_audio_mode_ = audio;
++  BroUpdateCornerRadius();
+   video_view_->SetVisible(!audio);
+   bro_controls_->SetAudioMode(audio);
+   // The player keeps its controls on screen.
+@@ -2044,6 +2081,7 @@ bool VideoOverlayWindowViews::IsActive() const {
+ }
+ 
+ void VideoOverlayWindowViews::Close() {
++  BroRememberAudioMode();
+   views::Widget::Close();
+   MaybeUnregisterFrameSinkHierarchy();
+   if (fade_animator_) {
+@@ -2122,9 +2160,26 @@ void VideoOverlayWindowViews::ShowInactive() {
+   }
+   PictureInPictureWindowManager::GetInstance()->OnPictureInPictureWindowShown(
+       this);
++
++  // Bro: the page's last window was the audio player a moment ago.
++  BroAudioPage& last = BroLastAudioPage();
++  if (!bro_audio_mode_ && last.contents &&
++      last.contents.get() == controller_->GetWebContents() &&
++      base::TimeTicks::Now() - last.left < kBroAudioPageMemory) {
++    BroSetAudioMode(true);
++  }
++  last = BroAudioPage();
++}
++
++void VideoOverlayWindowViews::BroRememberAudioMode() {
++  content::WebContents* contents = controller_->GetWebContents();
++  if (bro_audio_mode_ && contents) {
++    BroLastAudioPage() = {contents->GetWeakPtr(), base::TimeTicks::Now()};
++  }
+ }
+ 
+ void VideoOverlayWindowViews::Hide() {
++  BroRememberAudioMode();
+   // If there is an existing overlay view, remove it now.
+   RemoveOverlayViewIfExists();
+   views::Widget::Hide();
+diff --git a/chrome/browser/ui/views/overlay/video_overlay_window_views.h b/chrome/browser/ui/views/overlay/video_overlay_window_views.h
+index 479b87e2c3ad6..d7eb8a4d36027 100644
+--- a/chrome/browser/ui/views/overlay/video_overlay_window_views.h
++++ b/chrome/browser/ui/views/overlay/video_overlay_window_views.h
+@@ -291,9 +291,14 @@ class VideoOverlayWindowViews : public content::VideoOverlayWindow,
+   // Bro: shrinks the window to an audio player (play / pause, next track,
+   // progress), or brings the video back at its former size.
+   void BroSetAudioMode(bool audio);
++  // Bro: on closing as the audio player, remembers it for the page's next
++  // window.
++  void BroRememberAudioMode();
+   // Bro: the large video on screen `display_id` (the prototype's "Grand"),
+   // or back to the small window (kInvalidDisplayId).
+   void BroShowLarge(int64_t display_id);
++  // Bro: the window's rounded corners for its mode.
++  void BroUpdateCornerRadius();
+   gfx::Rect BroLargeBounds() const;
+   // --bro-pip-click-test: a click (or a hover) at `point`.
+   void BroTestClick(gfx::Point point, bool hover);

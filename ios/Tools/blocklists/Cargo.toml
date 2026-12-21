@@ -1,0 +1,12 @@
+# Converts the filter lists Bro ships (EasyList, EasyPrivacy, Liste FR) to
+# WebKit's content blocker rules (JSON), for Bro for iPhone. Run by
+# scripts/ios-adblock-lists.sh.
+[package]
+name = "bro-blocklists"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+adblock = { version = "0.13", default-features = false, features = ["content-blocking", "embedded-domain-resolver", "full-regex-handling"] }
+serde_json = "1"

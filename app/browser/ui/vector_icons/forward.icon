@@ -1,0 +1,9 @@
+// Forward: an arrow pointing right (1.4 px round stroke, like the mockup's
+// icons).
+CANVAS_DIMENSIONS, 16,
+STROKE, 1.4f,
+MOVE_TO, 9, 3.5f,
+LINE_TO, 13.5f, 8,
+LINE_TO, 9, 12.5f,
+MOVE_TO, 13, 8,
+H_LINE_TO, 2.5f

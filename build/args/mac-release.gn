@@ -1,0 +1,7 @@
+
+# mac-release: the optimized build we benchmark and ship (LTO + PGO, slow to build).
+target_cpu = "arm64"
+is_official_build = true
+is_debug = false
+is_component_build = false
+symbol_level = 0

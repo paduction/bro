@@ -1,0 +1,58 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Bro <contact@browith.me>
+Date: Mon, 26 Oct 2026 23:39:17 +0100
+Subject: [PATCH] =?UTF-8?q?Navigateur=20par=20d=C3=A9faut=20:=20la=20carte?=
+ =?UTF-8?q?=20de=20Bro=20au=20lieu=20de=20la=20barre=20d'info?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+
+diff --git a/chrome/browser/ui/startup/default_browser_prompt/BUILD.gn b/chrome/browser/ui/startup/default_browser_prompt/BUILD.gn
+index 9dec3865d8ead..c0f1fbae9a5a1 100644
+--- a/chrome/browser/ui/startup/default_browser_prompt/BUILD.gn
++++ b/chrome/browser/ui/startup/default_browser_prompt/BUILD.gn
+@@ -63,6 +63,7 @@ source_set("impl") {
+ 
+   deps = [
+     ":default_browser_prompt",
++    "//bro/browser/ui:default_browser_hook",
+     "//chrome/app:branded_strings",
+     "//chrome/app:generated_resources",
+     "//chrome/app/theme:chrome_unscaled_resources_grit",
+diff --git a/chrome/browser/ui/startup/default_browser_prompt/default_browser_prompt_manager.cc b/chrome/browser/ui/startup/default_browser_prompt/default_browser_prompt_manager.cc
+index 7f906d9ace7f2..ce6c8816976fd 100644
+--- a/chrome/browser/ui/startup/default_browser_prompt/default_browser_prompt_manager.cc
++++ b/chrome/browser/ui/startup/default_browser_prompt/default_browser_prompt_manager.cc
+@@ -4,6 +4,8 @@
+ 
+ #include "chrome/browser/ui/startup/default_browser_prompt/default_browser_prompt_manager.h"
+ 
++#include "bro/browser/ui/default_browser_hook.h"
++
+ #include <memory>
+ 
+ #include "base/functional/bind.h"
+@@ -17,6 +19,7 @@
+ #include "chrome/browser/ui/startup/default_browser_prompt/default_browser_bubble_dialog_manager.h"
+ #include "chrome/browser/ui/startup/default_browser_prompt/default_browser_infobar_manager.h"
+ #include "chrome/browser/ui/startup/default_browser_prompt/default_browser_modal_dialog_manager.h"
++#include "chrome/browser/ui/startup/default_browser_prompt/default_browser_prompt_prefs.h"
+ #include "chrome/browser/ui/startup/default_browser_prompt/default_browser_surface_manager.h"
+ #include "chrome/browser/ui/ui_features.h"
+ #include "chrome/common/pref_names.h"
+@@ -150,6 +153,14 @@ bool DefaultBrowserPromptManager::MaybeShowPrompt() {
+     return false;
+   }
+ 
++  // Bro shows its own card (bro/browser/ui/default_browser_card.h); its
++  // "Plus tard" counts as a dismissed prompt.
++  if (bro::ShowDefaultBrowserPrompt(base::BindOnce(
++          &chrome::startup::default_prompt::UpdatePrefsForDismissedPrompt,
++          /*profile=*/nullptr))) {
++    return true;
++  }
++
+ #if BUILDFLAG(IS_WIN)
+   // If the experiment to separate the default browser prompt and the pin to
+   // taskbar prompt is enabled, do not offer to pin to taskbar.

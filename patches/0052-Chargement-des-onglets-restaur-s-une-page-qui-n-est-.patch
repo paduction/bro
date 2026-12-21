@@ -1,0 +1,39 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Bro <contact@browith.me>
+Date: Wed, 4 Nov 2026 15:42:38 +0100
+Subject: [PATCH] =?UTF-8?q?Chargement=20des=20onglets=20restaur=C3=A9s=20:?=
+ =?UTF-8?q?=20une=20page=20qui=20n'est=20dans=20aucun=20onglet=20(la=20pag?=
+ =?UTF-8?q?e=20qu'un=20Space=20aux=20donn=C3=A9es=20de=20site=20s=C3=A9par?=
+ =?UTF-8?q?=C3=A9es=20vient=20de=20remplacer)=20se=20charge=20seule=20au?=
+ =?UTF-8?q?=20lieu=20de=20faire=20planter=20Bro=20au=20d=C3=A9marrage?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
+diff --git a/chrome/browser/performance_manager/mechanisms/page_loader.cc b/chrome/browser/performance_manager/mechanisms/page_loader.cc
+index 0b4a189ceeaef..ab6a609a00028 100644
+--- a/chrome/browser/performance_manager/mechanisms/page_loader.cc
++++ b/chrome/browser/performance_manager/mechanisms/page_loader.cc
+@@ -4,7 +4,6 @@
+ 
+ #include "chrome/browser/performance_manager/mechanisms/page_loader.h"
+ 
+-#include "base/check_is_test.h"
+ #include "base/check_op.h"
+ #include "base/functional/bind.h"
+ #include "base/functional/callback.h"
+@@ -54,8 +53,10 @@ std::vector<const PageNode*> PageLoader::GetPageNodesToLoad(
+       tabs::TabInterface::MaybeGetFromContents(
+           page_node->GetWebContents().get());
+   if (!source_tab) {
+-    // The PageNode may not be in a TabInterface in unit tests.
+-    CHECK_IS_TEST();
++    // The PageNode may not be in a TabInterface in unit tests. Bro: nor a
++    // restored tab's contents that Bro just replaced (a Space with its own
++    // storage, SpacesController), deleted soon after: only this one.
++    return {page_node};
+   }
+   std::optional<split_tabs::SplitTabId> split_id =
+       source_tab ? source_tab->GetSplit() : std::nullopt;

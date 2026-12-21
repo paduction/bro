@@ -1,0 +1,126 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Bro <contact@browith.me>
+Date: Mon, 2 Nov 2026 07:31:34 +0100
+Subject: [PATCH] =?UTF-8?q?Barre=20lat=C3=A9rale=20masqu=C3=A9e=20:=20flot?=
+ =?UTF-8?q?te=20au-dessus=20de=20la=20page=20depuis=20le=20bord=20gauche,?=
+ =?UTF-8?q?=20=E2=87=A7=E2=8C=98L?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
+diff --git a/chrome/browser/ui/browser_command_controller.cc b/chrome/browser/ui/browser_command_controller.cc
+index d5f34b9b77163..350a1c8f1fd98 100644
+--- a/chrome/browser/ui/browser_command_controller.cc
++++ b/chrome/browser/ui/browser_command_controller.cc
+@@ -669,6 +669,12 @@ bool BrowserCommandController::ExecuteCommandWithDispositionAndContext(
+   if (bro::IsBroCommand(id)) {
+     return bro::RunCommand(browser_, id);
+   }
++  // Bro: its sidebar hides itself (instead of Chromium's collapse), and the
++  // hidden one comes in for the address field (which Chromium then focuses).
++  if ((id == IDC_TOGGLE_VERTICAL_TABS_COLLAPSE || id == IDC_FOCUS_LOCATION) &&
++      bro::RunCommand(browser_, id)) {
++    return true;
++  }
+   if (!SupportsCommand(id) || !IsCommandEnabled(id)) {
+     return false;
+   }
+diff --git a/chrome/browser/ui/views/frame/BUILD.gn b/chrome/browser/ui/views/frame/BUILD.gn
+index ab967860a5a81..11ef967cc676f 100644
+--- a/chrome/browser/ui/views/frame/BUILD.gn
++++ b/chrome/browser/ui/views/frame/BUILD.gn
+@@ -1996,6 +1996,7 @@ if (is_mac) {
+       "//base",
+       "//base:i18n",
+       "//bro/browser/ui:sidebar_state",
++      "//bro/browser/ui:strings",
+       "//chrome/app:command_ids",
+       "//chrome/app:generated_resources",
+       "//chrome/browser:app_controller_mac",
+diff --git a/chrome/browser/ui/views/frame/browser_native_widget_mac.mm b/chrome/browser/ui/views/frame/browser_native_widget_mac.mm
+index 12add32741c42..8d0da022a4953 100644
+--- a/chrome/browser/ui/views/frame/browser_native_widget_mac.mm
++++ b/chrome/browser/ui/views/frame/browser_native_widget_mac.mm
+@@ -4,6 +4,7 @@
+ 
+ #import "chrome/browser/ui/views/frame/browser_native_widget_mac.h"
+ 
++#include "bro/browser/ui/bro_strings.h"
+ #include "bro/browser/ui/sidebar_state.h"
+ 
+ #include <array>
+@@ -600,6 +601,13 @@ - (NSTouchBar*)makeTouchBar {
+             vertical_tab_strip_state_controller->GetCollapseState() !=
+             tabs::VerticalTabStripCollapseState::kExpanded;
+       }
++      // Bro: the command hides its sidebar or brings it back.
++      if (bro::IsToolbarInSidebar(browser_view_)) {
++        result->new_toggle_state = false;
++        result->new_title = bro::IsSidebarHidden(browser_view_)
++                                ? bro::Tr(u"Afficher la barre latérale")
++                                : bro::Tr(u"Masquer la barre latérale");
++      }
+       break;
+     }
+     case IDC_TOGGLE_JAVASCRIPT_APPLE_EVENTS: {
+diff --git a/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.cc b/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.cc
+index a2bca945b66fe..a9d1c86a89fc7 100644
+--- a/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.cc
++++ b/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.cc
+@@ -959,6 +959,21 @@ BrowserViewTabbedLayoutImpl::CalculateProposedLayout(
+                     params.visual_client_area.height() -
+                         vertical_tab_strip_animation.top_offset);
+ 
++      // Bro: the hidden sidebar floats over the page, slid in from the left
++      // by its float amount, at its full width.
++      if (const int float_amount = bro::SidebarFloatAmount(
++              views().vertical_tab_strip_region_view)) {
++        const int width =
++            views().vertical_tab_strip_region_view->uncollapsed_width();
++        const int hidden_x = -width - bro::kSidebarFloatMargin;
++        vertical_tab_strip_bounds = gfx::Rect(
++            params.visual_client_area.x() +
++                hidden_x + (bro::kSidebarFloatMargin * 2 + width) *
++                               float_amount / 1000,
++            params.visual_client_area.y() + bro::kSidebarFloatMargin, width,
++            params.visual_client_area.height() - 2 * bro::kSidebarFloatMargin);
++      }
++
+       if (layout_data_->window_state == WindowState::kFullscreenWithToolbar &&
+           layout_data_->separator_info.adjust_for_missing_separator) {
+         vertical_tab_strip_bounds.Inset(
+@@ -1002,7 +1017,8 @@ BrowserViewTabbedLayoutImpl::CalculateProposedLayout(
+     layout.AddChild(
+         views().vertical_tab_strip_region_view, vertical_tab_strip_bounds,
+         layout_data_->tab_strip_type == TabStripType::kVertical &&
+-            !bro::IsSidebarHidden(views().vertical_tab_strip_region_view));
++            (!bro::IsSidebarHidden(views().vertical_tab_strip_region_view) ||
++             bro::SidebarFloatAmount(views().vertical_tab_strip_region_view)));
+   }
+ 
+   if (IsParentedTo(views().vertical_tab_strip_background_blur_backdrop,
+@@ -1729,6 +1745,12 @@ void BrowserViewTabbedLayoutImpl::DoPostLayoutVisualAdjustments(
+     }
+ 
+     vertical_tabs_background->SetCorners(vertical_tabs_corners);
++    // Bro: the floating sidebar paints its own card (sidebar_hide.h).
++    if (bro::SidebarFloatAmount(views().vertical_tab_strip_region_view)) {
++      vertical_tabs_background->SetPrimaryColor(
++          CustomCorners::ColorChoiceWithAlpha(CustomCorners::FrameTheme(),
++                                              0.0f));
++    }
+ 
+     // Apply shadow for expand-on-hover.
+     auto* const shadow_frame =
+@@ -1763,6 +1785,9 @@ void BrowserViewTabbedLayoutImpl::DoPostLayoutVisualAdjustments(
+     if (animation.expand_on_hover_width > 0.0) {
+       vertical_tabs_outline.bottom = true;
+     }
++    if (bro::SidebarFloatAmount(views().vertical_tab_strip_region_view)) {
++      vertical_tabs_outline = CustomCornersBackground::Outline();
++    }
+     vertical_tabs_background->SetOutline(vertical_tabs_outline);
+ 
+     // Cut the vertical tab strip out of the top container.

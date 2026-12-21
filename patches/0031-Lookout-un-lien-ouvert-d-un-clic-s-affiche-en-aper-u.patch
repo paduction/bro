@@ -1,0 +1,47 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Bro <contact@browith.me>
+Date: Tue, 27 Oct 2026 16:58:42 +0100
+Subject: [PATCH] =?UTF-8?q?Lookout=20:=20un=20lien=20ouvert=20d'un=20?=
+ =?UTF-8?q?=E2=87=A7-clic=20s'affiche=20en=20aper=C3=A7u?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+
+diff --git a/chrome/browser/ui/browser_web_contents_delegate/BUILD.gn b/chrome/browser/ui/browser_web_contents_delegate/BUILD.gn
+index 7dbf9fb2fdb74..4b690591ede69 100644
+--- a/chrome/browser/ui/browser_web_contents_delegate/BUILD.gn
++++ b/chrome/browser/ui/browser_web_contents_delegate/BUILD.gn
+@@ -13,6 +13,7 @@ if (!is_android) {
+     ]
+     deps = [
+       "//base",
++      "//bro/browser/ui:lookout_hook",
+       "//chrome/browser:file_select_helper",
+       "//chrome/browser:repost_form_warning_controller",
+       "//chrome/browser/actor",
+diff --git a/chrome/browser/ui/browser_web_contents_delegate/browser_web_contents_delegate.cc b/chrome/browser/ui/browser_web_contents_delegate/browser_web_contents_delegate.cc
+index f36f7bd32829c..5f02808dade7c 100644
+--- a/chrome/browser/ui/browser_web_contents_delegate/browser_web_contents_delegate.cc
++++ b/chrome/browser/ui/browser_web_contents_delegate/browser_web_contents_delegate.cc
+@@ -9,6 +9,7 @@
+ #include "base/metrics/histogram_macros.h"
+ #include "base/notimplemented.h"
+ #include "base/trace_event/trace_event.h"
++#include "bro/browser/ui/lookout_hook.h"
+ #include "chrome/app/chrome_command_ids.h"
+ #include "chrome/browser/actor/actor_util.h"
+ #include "chrome/browser/actor/javascript_dialog_interceptor.h"
+@@ -622,6 +623,12 @@ content::WebContents* BrowserWebContentsDelegate::OpenURLFromTab(
+       params.disposition == ui::mojom::WindowOpenDisposition::kNewSplitView &&
+       source_tab && source_tab->IsSplit();
+ 
++  // Bro: a link ⇧-clicked in a page shows in the window's Lookout preview
++  // rather than in a new window.
++  if (bro::MaybeOpenInLookout(&*browser_, source, params)) {
++    return nullptr;
++  }
++
+   auto popup_delegate =
+       MaybeBlockPopupOrGetDelegate(&browser_.get(), source, params);
+   if (!popup_delegate) {

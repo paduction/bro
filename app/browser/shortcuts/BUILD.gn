@@ -1,0 +1,60 @@
+# Bro's keyboard shortcuts, the user's included (Réglages de Bro ›
+# Raccourcis).
+
+# The rules: without AppKit, the preferences service or the interface.
+source_set("model") {
+  sources = [
+    "shortcut.cc",
+    "shortcut.h",
+    "shortcut_commands.cc",
+    "shortcut_commands.h",
+    "shortcut_map.cc",
+    "shortcut_map.h",
+  ]
+  public_deps = [ "//base" ]
+  deps = [
+    "//bro/browser/ui:strings",
+    "//chrome/app:command_ids",
+  ]
+}
+
+source_set("prefs") {
+  sources = [
+    "shortcuts_prefs.cc",
+    "shortcuts_prefs.h",
+  ]
+  deps = [ "//components/pref_registry" ]
+}
+
+# The shortcuts in use, the menus and the key presses. Dependency-light:
+# Chromium's shortcuts (//chrome/browser) and main menu
+# (//chrome/browser/ui/cocoa) call it.
+source_set("shortcuts") {
+  sources = [
+    "shortcut_hook.h",
+    "shortcut_service.cc",
+    "shortcut_service.h",
+  ]
+  public_deps = [
+    ":model",
+    "//base",
+  ]
+  deps = [
+    ":prefs",
+    "//chrome/app:command_ids",
+    "//components/prefs",
+    "//ui/base",
+    "//ui/events",
+    "//ui/events:events_base",
+  ]
+  if (is_mac) {
+    sources += [
+      "shortcut_event_mac.h",
+      "shortcut_hook_mac.mm",
+    ]
+    frameworks = [
+      "AppKit.framework",
+      "Carbon.framework",
+    ]
+  }
+}

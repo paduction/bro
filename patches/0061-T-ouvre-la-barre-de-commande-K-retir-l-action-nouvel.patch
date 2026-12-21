@@ -1,0 +1,137 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Bro <contact@browith.me>
+Date: Wed, 11 Nov 2026 23:53:42 +0100
+Subject: [PATCH] =?UTF-8?q?=E2=8C=98T=20ouvre=20la=20barre=20de=20commande?=
+ =?UTF-8?q?=20(=E2=8C=98K=20retir=C3=A9,=20l'action=20=C2=AB=20nouvel=20on?=
+ =?UTF-8?q?glet=20=C2=BB=20passe=20d'abord=20par=20Bro)=20;=20ombre=20douc?=
+ =?UTF-8?q?e=20sous=20la=20page=20quand=20la=20barre=20d'outils=20est=20da?=
+ =?UTF-8?q?ns=20la=20barre=20lat=C3=A9rale=20;=20contour=20du=20champ=20d'?=
+ =?UTF-8?q?adresse=20arrondi=20comme=20le=20design=20system?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+
+diff --git a/chrome/browser/global_keyboard_shortcuts_mac.mm b/chrome/browser/global_keyboard_shortcuts_mac.mm
+index dc143e6318f25..af385cf71f5a7 100644
+--- a/chrome/browser/global_keyboard_shortcuts_mac.mm
++++ b/chrome/browser/global_keyboard_shortcuts_mac.mm
+@@ -114,8 +114,7 @@ CommandForKeyEventResult ShortcutCommand(int cmd) {
+     std::vector<KeyboardShortcutData> keys({
+     // cmd    shift  cntrl  option vkeycode               command
+     // ---    -----  -----  ------ --------               -------
+-      // Bro (see docs/design: "Écrans clés").
+-      {true,  false, false, false, kVK_ANSI_K,            IDC_BRO_COMMAND_BAR},
++      // Bro (see docs/design: "Écrans clés"). The command bar is ⌘T.
+       {true,  false, false, true,  kVK_ANSI_G,            IDC_BRO_SLEEP_BACKGROUND_TABS},
+       {true,  false, false, true,  kVK_ANSI_S,            IDC_BRO_TOGGLE_SPLIT},
+       {true,  true,  false, false, kVK_ANSI_K,            IDC_BRO_CLEAN_TODAY},
+diff --git a/chrome/browser/ui/browser_actions.cc b/chrome/browser/ui/browser_actions.cc
+index 66af63af26538..62858794a20b7 100644
+--- a/chrome/browser/ui/browser_actions.cc
++++ b/chrome/browser/ui/browser_actions.cc
+@@ -11,6 +11,7 @@
+ #include <utility>
+ #include <vector>
+ 
++#include "bro/browser/ui/command_bar_hook.h"
+ #include "base/check_deref.h"
+ #include "base/check_op.h"
+ #include "base/feature_list.h"
+@@ -1424,6 +1425,10 @@ void BrowserActions::InitializeChromeMenuActions() {
+           base::BindRepeating(
+               [](BrowserWindowInterface* bwi, actions::ActionItem* item,
+                  actions::ActionInvocationContext context) {
++                // Bro: ⌘T opens the command bar, which opens tabs itself.
++                if (bro::ShowCommandBar(bwi)) {
++                  return;
++                }
+                 const NewTabTypes new_tab_type =
+                     context.GetProperty(chrome::kActionInvocationSourceKey) ==
+                             chrome::ActionInvocationSource::kViewButton
+diff --git a/chrome/browser/ui/views/frame/multi_contents_view.cc b/chrome/browser/ui/views/frame/multi_contents_view.cc
+index b296ea1174491..471fa0dfef744 100644
+--- a/chrome/browser/ui/views/frame/multi_contents_view.cc
++++ b/chrome/browser/ui/views/frame/multi_contents_view.cc
+@@ -56,6 +56,7 @@
+ #include "ui/views/layout/layout_types.h"
+ #include "ui/views/layout/proposed_layout.h"
+ #include "ui/views/view_class_properties.h"
++#include "ui/views/view_shadow.h"
+ 
+ namespace {
+ constexpr int kSnapDistance = 15;
+@@ -216,6 +217,7 @@ MultiContentsView::~MultiContentsView() {
+   lens_overlay_view_ = nullptr;
+   resize_area_ = nullptr;
+   contents_separators_.Reset();
++  bro_page_shadow_.reset();
+   background_view_ = nullptr;
+   RemoveAllChildViews();
+ }
+@@ -243,6 +245,16 @@ const gfx::RoundedCornersF& MultiContentsView::GetBackgroundRadii() const {
+ }
+ 
+ void MultiContentsView::SetBackgroundRadii(const gfx::RoundedCornersF& radii) {
++  // Bro: the page's shadow, rounded like it.
++  if (bro::IsToolbarInSidebar(browser_view_)) {
++    if (!bro_page_shadow_) {
++      bro_page_shadow_ = std::make_unique<views::ViewShadow>(
++          background_view_, bro::tokens::kPageShadowElevation);
++    }
++    bro_page_shadow_->SetRoundedCorners(radii);
++  } else {
++    bro_page_shadow_.reset();
++  }
+   if (radii == GetBackgroundRadii()) {
+     return;
+   }
+@@ -647,8 +659,9 @@ views::ProposedLayout MultiContentsView::CalculateProposedLayout(
+   // Bro: split pages float on the window material, without a backdrop or
+   // outer insets (the web zone already has its margin).
+   const bool bro = bro::IsToolbarInSidebar(browser_view_);
+-  const bool show_background =
+-      drop_target_view_->GetVisible() || (IsInSplitView() && !bro);
++  // Behind a single page, it carries the page's shadow.
++  const bool show_background = drop_target_view_->GetVisible() ||
++                               (IsInSplitView() ? !bro : bro);
+   layouts.child_layouts.emplace_back(background_view_.get(), show_background,
+                                      available_space);
+ 
+diff --git a/chrome/browser/ui/views/frame/multi_contents_view.h b/chrome/browser/ui/views/frame/multi_contents_view.h
+index 2d17affc2229e..4a6f71846159b 100644
+--- a/chrome/browser/ui/views/frame/multi_contents_view.h
++++ b/chrome/browser/ui/views/frame/multi_contents_view.h
+@@ -48,6 +48,7 @@ class RoundedCornersF;
+ }  // namespace gfx
+ 
+ namespace views {
++class ViewShadow;
+ class WebView;
+ }  // namespace views
+ 
+@@ -376,6 +377,9 @@ class MultiContentsView
+   std::vector<raw_ptr<bro::SplitDividerView>> bro_dividers_;
+   std::optional<split_tabs::SplitTabVisualData::BroGrid> bro_resize_start_;
+   mutable gfx::Rect bro_grid_area_;
++  // Bro: a soft shadow around the page, which floats on the window's
++  // material (under the background view, shown behind a single page).
++  std::unique_ptr<views::ViewShadow> bro_page_shadow_;
+ 
+   // Tracks and handles drag and drop settings change.
+   PrefChangeRegistrar pref_change_registrar_;
+diff --git a/chrome/browser/ui/views/location_bar/location_bar_view.cc b/chrome/browser/ui/views/location_bar/location_bar_view.cc
+index 7df15d74832c7..a64f893eb4e36 100644
+--- a/chrome/browser/ui/views/location_bar/location_bar_view.cc
++++ b/chrome/browser/ui/views/location_bar/location_bar_view.cc
+@@ -275,7 +275,9 @@ LocationBarView::LocationBarView(BrowserWindowInterface* browser,
+                  !full_popup_completed_first_paint;
+         }));
+     views::FocusRing::Get(this)->SetOutsetFocusRingDisabled(true);
+-    views::InstallPillHighlightPathGenerator(this);
++    // Bro: the focus ring follows the field's corners, not a pill.
++    views::InstallRoundRectHighlightPathGenerator(
++        this, gfx::Insets(), bro::tokens::kRadiusAddressField);
+ 
+ #if BUILDFLAG(OS_LEVEL_GEOLOCATION_PERMISSION_SUPPORTED)
+     if (features::IsOsLevelGeolocationPermissionSupportEnabled()) {

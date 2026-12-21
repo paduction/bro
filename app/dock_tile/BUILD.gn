@@ -1,0 +1,49 @@
+import("//build/config/mac/rules.gni")
+
+# The icons one can choose for Bro, and the plug-in that shows the chosen one
+# in the Dock while Bro is closed (app_icon.h). Bro reads the icons from the
+# plug-in's resources too: they ship once.
+
+mac_info_plist("info_plist") {
+  info_plist = "Info.plist"
+  executable_name = "BroDockTile"
+}
+
+bundle_data("info_plist_data") {
+  public_deps = [ ":info_plist" ]
+  sources = get_target_outputs(":info_plist")
+  outputs = [ "{{bundle_contents_dir}}/Info.plist" ]
+}
+
+bundle_data("icons") {
+  sources = [
+    "icons/aurore.png",
+    "icons/bleu.png",
+    "icons/contour.png",
+    "icons/couchant.png",
+    "icons/encre.png",
+    "icons/nuit.png",
+    "icons/papier.png",
+    "icons/pixel.png",
+    "icons/plan.png",
+    "icons/retro.png",
+    "icons/verre.png",
+  ]
+  outputs = [ "{{bundle_contents_dir}}/Resources/{{source_file_part}}" ]
+}
+
+mac_plugin_bundle("BroDockTile") {
+  sources = [ "BroDockTile.m" ]
+  frameworks = [ "AppKit.framework" ]
+  deps = [
+    ":icons",
+    ":info_plist_data",
+  ]
+}
+
+# In Bro.app (chrome/BUILD.gn).
+bundle_data("dock_tile") {
+  public_deps = [ ":BroDockTile" ]
+  sources = [ "$root_out_dir/BroDockTile.plugin" ]
+  outputs = [ "{{bundle_contents_dir}}/PlugIns/{{source_file_part}}" ]
+}

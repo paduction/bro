@@ -1,0 +1,24 @@
+﻿##.after-bom
+##.été
+##.日本-x
+##.áb
+##.x²y
+##.pub 
+ 　##.nbsp 
+BÜCHER.de,ΟΔΟΣ.gr,İx.com##.idn
+example.com##.été > #été
+##.😀x
+##\😀.y
+##.\😀z
+example.com##+js(set, é\é,  x )
+crlf.com##.one
+cr.com##.twocr2.com##.three
+vt.com##.vw
+fs.com##.f
+nel.com##.n
+nc.com##.﷐z
+##.bad�byte
+bad.com##.�end
+bad2.com##.�x
+bad3.com##.���s��
+last.com##.no-newline

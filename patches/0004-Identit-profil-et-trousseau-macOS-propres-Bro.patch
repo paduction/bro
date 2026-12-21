@@ -1,0 +1,41 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Bro <contact@browith.me>
+Date: Sun, 25 Oct 2026 15:49:42 +0100
+Subject: [PATCH] =?UTF-8?q?Identit=C3=A9=20:=20profil=20et=20trousseau=20m?=
+ =?UTF-8?q?acOS=20propres=20=C3=A0=20Bro?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Profil dans ~/Library/Application Support/Bro et clé de chiffrement
+« Bro Safe Storage » dans le trousseau, pour ne jamais partager les
+données d'un Chromium installé sur la même machine.
+
+diff --git a/chrome/common/chrome_paths_mac.mm b/chrome/common/chrome_paths_mac.mm
+index 6829c9cb92c22..882edc69c021c 100644
+--- a/chrome/common/chrome_paths_mac.mm
++++ b/chrome/common/chrome_paths_mac.mm
+@@ -37,7 +37,7 @@
+ #elif BUILDFLAG(GOOGLE_CHROME_BRANDING)
+       product_dir_name = "Google/Chrome";
+ #else
+-      product_dir_name = "Chromium";
++      product_dir_name = "Bro";
+ #endif
+     }
+ 
+diff --git a/components/os_crypt/common/keychain_password_mac.mm b/components/os_crypt/common/keychain_password_mac.mm
+index 212b930952144..96c05cda1f3a1 100644
+--- a/components/os_crypt/common/keychain_password_mac.mm
++++ b/components/os_crypt/common/keychain_password_mac.mm
+@@ -35,8 +35,8 @@
+ const char kDefaultServiceName[] = "Chrome Safe Storage";
+ const char kDefaultAccountName[] = "Chrome";
+ #else
+-const char kDefaultServiceName[] = "Chromium Safe Storage";
+-const char kDefaultAccountName[] = "Chromium";
++const char kDefaultServiceName[] = "Bro Safe Storage";
++const char kDefaultAccountName[] = "Bro";
+ #endif
+ 
+ // These values are persisted to logs. Entries should not be renumbered and

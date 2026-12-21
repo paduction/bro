@@ -1,0 +1,70 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Bro <contact@browith.me>
+Date: Tue, 10 Nov 2026 14:10:05 +0100
+Subject: [PATCH] =?UTF-8?q?Barre=20lat=C3=A9rale=20:=20en=20masquant=20ou?=
+ =?UTF-8?q?=20en=20affichant=20(=E2=8C=98S),=20elle=20glisse=20hors=20de?=
+ =?UTF-8?q?=20la=20fen=C3=AAtre=20et=20revient=20=C3=A0=20pleine=20largeur?=
+ =?UTF-8?q?,=20la=20page=20prenant=20la=20place=20=C3=A0=20mesure?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
+diff --git a/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.cc b/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.cc
+index a9d1c86a89fc7..386773ee92ac3 100644
+--- a/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.cc
++++ b/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.cc
+@@ -523,6 +523,15 @@ BrowserViewTabbedLayoutImpl::CalculateHorizontalLayout(
+     min_vertical_tab_strip_width = 0;
+     preferred_vertical_tab_strip_width = 0;
+   }
++  // Bro: the docked sidebar sliding out of the window (or back in) takes that
++  // much less room.
++  if (const int slide_out =
++          bro::SidebarSlideOut(views().vertical_tab_strip_region_view)) {
++    preferred_vertical_tab_strip_width =
++        preferred_vertical_tab_strip_width * (1000 - slide_out) / 1000;
++    min_vertical_tab_strip_width = std::min(min_vertical_tab_strip_width,
++                                            preferred_vertical_tab_strip_width);
++  }
+ 
+   // Get information about the toolbar-height side panel, if present.
+   int min_side_panel_width = 0;
+@@ -959,6 +968,18 @@ BrowserViewTabbedLayoutImpl::CalculateProposedLayout(
+                     params.visual_client_area.height() -
+                         vertical_tab_strip_animation.top_offset);
+ 
++      // Bro: sliding out, the docked sidebar keeps its full width, its left
++      // part out of the window.
++      if (bro::SidebarSlideOut(views().vertical_tab_strip_region_view)) {
++        const int full_width = views()
++                                   .vertical_tab_strip_region_view
++                                   ->GetPreferredSize()
++                                   .width();
++        vertical_tab_strip_bounds.set_x(vertical_tab_strip_bounds.right() -
++                                        full_width);
++        vertical_tab_strip_bounds.set_width(full_width);
++      }
++
+       // Bro: the hidden sidebar floats over the page, slid in from the left
+       // by its float amount, at its full width.
+       if (const int float_amount = bro::SidebarFloatAmount(
+@@ -1329,11 +1350,16 @@ BrowserViewTabbedLayoutImpl::CalculateProposedLayout(
+       bro::IsToolbarInSidebar(views().vertical_tab_strip_region_view) &&
+       !is_fullscreen(layout_data_->window_state);
+   if (bro_web_zone) {
++    // On the left, the margin the hidden sidebar leaves, coming in as it
++    // slides out.
+     contents_bounds.Inset(gfx::Insets::TLBR(
+         bro::tokens::kWebZoneMargin,
+         bro::IsSidebarHidden(views().vertical_tab_strip_region_view)
+             ? bro::tokens::kWebZoneMargin
+-            : 0,
++            : bro::tokens::kWebZoneMargin *
++                  bro::SidebarSlideOut(
++                      views().vertical_tab_strip_region_view) /
++                  1000,
+         bro::tokens::kWebZoneMargin, bro::tokens::kWebZoneMargin));
+   }
+   auto& contents_layout =

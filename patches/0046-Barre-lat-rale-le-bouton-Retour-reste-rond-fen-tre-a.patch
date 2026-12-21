@@ -1,0 +1,26 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Bro <contact@browith.me>
+Date: Tue, 3 Nov 2026 23:10:59 +0100
+Subject: [PATCH] =?UTF-8?q?Barre=20lat=C3=A9rale=20:=20le=20bouton=20Retou?=
+ =?UTF-8?q?r=20reste=20rond=20fen=C3=AAtre=20agrandie=20(pas=20de=20marge?=
+ =?UTF-8?q?=20de=20Fitts=20hors=20de=20la=20barre=20d'outils)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
+diff --git a/chrome/browser/ui/views/toolbar/toolbar_view.cc b/chrome/browser/ui/views/toolbar/toolbar_view.cc
+index 92f0a46aa4976..d452f18fb0c55 100644
+--- a/chrome/browser/ui/views/toolbar/toolbar_view.cc
++++ b/chrome/browser/ui/views/toolbar/toolbar_view.cc
+@@ -1789,7 +1789,8 @@ void ToolbarView::LayoutCommon() {
+     }
+   } else {
+     if (back_) {
+-      back_->SetLeadingMargin(margin);
++      // Bro: in the sidebar, away from the window's edge, it stays round.
++      back_->SetLeadingMargin(back_->parent() == this ? margin : 0);
+     }
+   }
+ 

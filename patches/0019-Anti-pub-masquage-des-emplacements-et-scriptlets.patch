@@ -1,0 +1,100 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Bro <contact@browith.me>
+Date: Sun, 25 Oct 2026 22:39:59 +0100
+Subject: [PATCH] Anti-pub : masquage des emplacements et scriptlets
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Chaque frame a un agent Bro (//bro/renderer/adblock) qui, là où le filtre
+de sous-ressources est actif, masque les emplacements publicitaires et
+lance les scriptlets du site. Ses règles sont dans le paquet de ressources
+(bro_adblock_resources.grd, ids 10260), lues en place par chaque processus.
+L'agent du filtre dit si le document courant est filtré.
+
+diff --git a/chrome/chrome_paks.gni b/chrome/chrome_paks.gni
+index 631fbe8903872..0ab3de53800a7 100644
+--- a/chrome/chrome_paks.gni
++++ b/chrome/chrome_paks.gni
+@@ -138,6 +138,7 @@ template("chrome_extra_paks") {
+     output = "${invoker.output_dir}/resources.pak"
+     sources = [
+       "$root_gen_dir/base/tracing/protos/tracing_proto_resources.pak",
++      "$root_gen_dir/bro/adblock/bro_adblock_resources.pak",
+       "$root_gen_dir/chrome/browser/glic/resources/glic_browser_resources.pak",
+       "$root_gen_dir/chrome/browser_resources.pak",
+       "$root_gen_dir/chrome/chrome_unscaled_resources.pak",
+@@ -188,6 +189,7 @@ template("chrome_extra_paks") {
+     deps = [
+       "//base/tracing/protos:chrome_track_event_resources",
+       "//chrome/app/theme:chrome_unscaled_resources",
++      "//bro/adblock:resources",
+       "//chrome/browser:resources",
+       "//chrome/browser/glic/resources:browser_resources",
+       "//chrome/browser/resources",
+diff --git a/chrome/renderer/BUILD.gn b/chrome/renderer/BUILD.gn
+index 00fb18e0d1bf9..d586f6ef539ca 100644
+--- a/chrome/renderer/BUILD.gn
++++ b/chrome/renderer/BUILD.gn
+@@ -196,6 +196,7 @@ static_library("renderer") {
+     "//components/security_interstitials/core/common/mojom:",
+     "//components/spellcheck:buildflags",
+     "//components/subresource_filter/content/renderer",
++    "//bro/renderer/adblock",
+     "//components/subresource_filter/core/common",
+     "//components/supervised_user/core/common:buildflags",
+     "//components/surface_embed/common",
+diff --git a/chrome/renderer/chrome_content_renderer_client.cc b/chrome/renderer/chrome_content_renderer_client.cc
+index 52f120d73c45b..866626336f726 100644
+--- a/chrome/renderer/chrome_content_renderer_client.cc
++++ b/chrome/renderer/chrome_content_renderer_client.cc
+@@ -116,6 +116,7 @@
+ #include "components/security_interstitials/content/renderer/security_interstitial_page_controller_delegate_impl.h"
+ #include "components/spellcheck/spellcheck_buildflags.h"
+ #include "components/subresource_filter/content/renderer/subresource_filter_agent.h"
++#include "bro/renderer/adblock/cosmetic_agent.h"
+ #include "components/subresource_filter/content/renderer/unverified_ruleset_dealer.h"
+ #include "components/subresource_filter/core/common/common_features.h"
+ #include "components/surface_embed/common/features.h"
+@@ -806,6 +807,8 @@ void ChromeContentRendererClient::RenderFrameCreated(
+         new subresource_filter::SubresourceFilterAgent(
+             render_frame, subresource_filter_ruleset_dealer_.get());
+     subresource_filter_agent->Initialize();
++    // Bro: element hiding and scriptlets where the filter is active.
++    new bro::adblock::CosmeticAgent(render_frame);
+   }
+ 
+ #if BUILDFLAG(ENABLE_WEBUI_NTP)
+diff --git a/components/subresource_filter/content/renderer/subresource_filter_agent.h b/components/subresource_filter/content/renderer/subresource_filter_agent.h
+index 22ab7037f8fd9..56ccc42c1d551 100644
+--- a/components/subresource_filter/content/renderer/subresource_filter_agent.h
++++ b/components/subresource_filter/content/renderer/subresource_filter_agent.h
+@@ -51,6 +51,12 @@ class SubresourceFilterAgent
+   // in the constructor, so we need an Initialize() method.
+   void Initialize();
+ 
++  // Bro: whether the most recently created document is being filtered (its
++  // page agent then hides ad slots there too).
++  bool IsFilteringCurrentDocument() const {
++    return !!filter_for_last_created_document_;
++  }
++
+  protected:
+   // Below methods are protected virtual so they can be mocked out in tests.
+ 
+diff --git a/tools/gritsettings/resource_ids.spec b/tools/gritsettings/resource_ids.spec
+index 0ec9775ff5ef5..107a25102bf23 100644
+--- a/tools/gritsettings/resource_ids.spec
++++ b/tools/gritsettings/resource_ids.spec
+@@ -1810,6 +1810,11 @@
+     "includes": [10140],
+   },
+ 
++  # Bro: its ad blocker's data for the renderers.
++  "bro/adblock/bro_adblock_resources.grd": {
++    "includes": [10260],
++  },
++
+   "<(SHARED_INTERMEDIATE_DIR)/THIS_IS_A_PLACEHOLDER.grd": {
+     "META": {"sizes": {"includes": [800]}},
+     "includes": [12000],

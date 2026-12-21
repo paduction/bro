@@ -1,0 +1,62 @@
+# Bro's native ad blocker (see bro_adblock.h).
+
+# Dependency-light: Chromium's subresource filter reports to it.
+source_set("hooks") {
+  sources = [
+    "adblock_hooks.cc",
+    "adblock_hooks.h",
+  ]
+  deps = [
+    "//base",
+    "//content/public/browser",
+  ]
+}
+
+# What does not need a browser: the mirror's manifest, the files kept.
+source_set("lists") {
+  sources = [
+    "list_manifest.cc",
+    "list_manifest.h",
+    "list_store.cc",
+    "list_store.h",
+  ]
+  public_deps = [
+    "//base",
+    "//url",
+  ]
+  deps = [
+    "//crypto",
+    "//net",
+  ]
+}
+
+source_set("adblock") {
+  sources = [
+    "bro_adblock.cc",
+    "bro_adblock.h",
+    "filter_compiler_job.cc",
+    "filter_compiler_job.h",
+    "list_manager.cc",
+    "list_manager.h",
+  ]
+  public_deps = [
+    ":hooks",
+    ":lists",
+    "//bro/adblock/mojom",
+    "//content/public/browser",
+    "//mojo/public/cpp/bindings",
+  ]
+  deps = [
+    "//base",
+    "//bro/adblock:cosmetic_rules",
+    "//components/subresource_filter/content/browser",
+    "//components/subresource_filter/core/browser",
+    "//components/subresource_filter/core/common",
+    "//components/subresource_filter/core/mojom",
+    "//ipc",
+    "//mojo/public/cpp/base",
+    "//net",
+    "//services/network/public/cpp",
+    "//services/network/public/mojom",
+  ]
+}

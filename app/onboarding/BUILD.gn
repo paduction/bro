@@ -1,0 +1,40 @@
+# The onboarding page (onboarding.html and its assets) as one C++ header,
+# shown by //bro/browser/ui:onboarding.
+action("page") {
+  script = "embed.py"
+  sources = [
+    "../branding/glyph.svg",
+    "../branding/icon.svg",
+    "../branding/icons/aurore.svg",
+    "../branding/icons/bleu.svg",
+    "../branding/icons/contour.svg",
+    "../branding/icons/couchant.svg",
+    "../branding/icons/encre.svg",
+    "../branding/icons/nuit.svg",
+    "../branding/icons/papier.svg",
+    "../branding/icons/pixel.svg",
+    "../branding/icons/plan.svg",
+    "../branding/icons/retro.svg",
+    "../branding/icons/verre.svg",
+    "favicons/calendar.google.com.png",
+    "favicons/docs.google.com.png",
+    "favicons/drive.google.com.png",
+    "favicons/figma.com.png",
+    "favicons/linear.app.png",
+    "favicons/mail.google.com.png",
+    "favicons/meet.google.com.png",
+    "favicons/notion.so.png",
+    "favicons/slack.com.png",
+    "favicons/spotify.com.png",
+    "favicons/web.whatsapp.com.png",
+    "favicons/youtube.com.png",
+    "fonts/Sora-latin.woff2",
+    "news.js",
+    "onboarding.html",
+  ]
+  outputs = [ "$target_gen_dir/onboarding_page.h" ]
+  args = [
+    rebase_path("onboarding.html", root_build_dir),
+    rebase_path(outputs[0], root_build_dir),
+  ]
+}

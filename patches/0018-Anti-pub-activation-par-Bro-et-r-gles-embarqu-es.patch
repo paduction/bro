@@ -1,0 +1,192 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Bro <contact@browith.me>
+Date: Sun, 25 Oct 2026 22:01:46 +0100
+Subject: [PATCH] =?UTF-8?q?Anti-pub=20:=20activation=20par=20Bro=20et=20r?=
+ =?UTF-8?q?=C3=A8gles=20embarqu=C3=A9es?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Le filtre de sous-ressources de Chromium s'active sur toutes les pages,
+sans Safe Browsing (fabrique de throttle fournie par //bro/browser/adblock),
+avec les règles EasyList, EasyPrivacy et Liste FR livrées dans l'app.
+Les requêtes bloquées remontent au bouclier de Bro, qui remplace l'avis
+« annonces intrusives bloquées » de Chromium.
+
+diff --git a/chrome/BUILD.gn b/chrome/BUILD.gn
+index f36d478df172b..270da00c43a5d 100644
+--- a/chrome/BUILD.gn
++++ b/chrome/BUILD.gn
+@@ -1128,6 +1128,7 @@ if (is_win) {
+ 
+     public_deps = [
+       ":packed_resources",
++      "//bro/adblock:rules_bundle_data",
+       "//chrome/app_shim:app_mode_loader_plist_bundle_data",
+       "//chrome/browser/mac:install",
+     ]
+diff --git a/chrome/browser/BUILD.gn b/chrome/browser/BUILD.gn
+index 147d152e516a6..157e556f61631 100644
+--- a/chrome/browser/BUILD.gn
++++ b/chrome/browser/BUILD.gn
+@@ -1045,6 +1045,7 @@ source_set("core") {
+   deps = [
+     ":active_use_util",
+     ":after_startup_task_utils",
++    "//bro/browser/adblock",
+     ":bad_message",
+     ":browser_about_handler",
+     ":browser_features",
+diff --git a/chrome/browser/browser_process_impl.cc b/chrome/browser/browser_process_impl.cc
+index f0c512664f53a..d2ed6a067ca25 100644
+--- a/chrome/browser/browser_process_impl.cc
++++ b/chrome/browser/browser_process_impl.cc
+@@ -4,6 +4,8 @@
+ 
+ #include "chrome/browser/browser_process_impl.h"
+ 
++#include "bro/browser/adblock/bro_adblock.h"
++
+ #include <stddef.h>
+ #include <stdio.h>
+ 
+@@ -1915,6 +1917,8 @@ void BrowserProcessImpl::CreateSubresourceFilterRulesetService() {
+           subresource_filter::kSafeBrowsingRulesetConfig, local_state(),
+           user_data_dir,
+           subresource_filter::SafeBrowsingRulesetPublisher::Factory());
++  // Bro: its ad blocker activates the filter everywhere, with its own rules.
++  bro::adblock::Start(subresource_filter_ruleset_service_.get());
+ }
+ 
+ #if !BUILDFLAG(IS_ANDROID)
+diff --git a/components/subresource_filter/content/browser/BUILD.gn b/components/subresource_filter/content/browser/BUILD.gn
+index 41e369ef513ff..079c817e3d2e4 100644
+--- a/components/subresource_filter/content/browser/BUILD.gn
++++ b/components/subresource_filter/content/browser/BUILD.gn
+@@ -55,6 +55,7 @@ static_library("browser") {
+     "utils.h",
+   ]
+   deps = [
++    "//bro/browser/adblock:hooks",
+     "//components/content_settings/browser",
+     "//components/content_settings/core/browser",
+     "//components/content_settings/core/browser:cookie_settings",
+diff --git a/components/subresource_filter/content/browser/content_subresource_filter_throttle_manager.cc b/components/subresource_filter/content/browser/content_subresource_filter_throttle_manager.cc
+index 839575284340d..def1c11db2b7a 100644
+--- a/components/subresource_filter/content/browser/content_subresource_filter_throttle_manager.cc
++++ b/components/subresource_filter/content/browser/content_subresource_filter_throttle_manager.cc
+@@ -4,6 +4,9 @@
+ 
+ #include "components/subresource_filter/content/browser/content_subresource_filter_throttle_manager.h"
+ 
++#include "base/no_destructor.h"
++#include "bro/browser/adblock/adblock_hooks.h"
++
+ #include <utility>
+ 
+ #include "base/check.h"
+@@ -575,6 +578,24 @@ void ContentSubresourceFilterThrottleManager::OnChildFrameNavigationEvaluated(
+       InterpretLoadPolicyAsEvidence(load_policy));
+ }
+ 
++namespace {
++
++ContentSubresourceFilterThrottleManager::PageActivationThrottleFactory&
++BroPageActivationThrottleFactory() {
++  static base::NoDestructor<
++      ContentSubresourceFilterThrottleManager::PageActivationThrottleFactory>
++      factory;
++  return *factory;
++}
++
++}  // namespace
++
++// static
++void ContentSubresourceFilterThrottleManager::SetPageActivationThrottleFactory(
++    PageActivationThrottleFactory factory) {
++  BroPageActivationThrottleFactory() = std::move(factory);
++}
++
+ void ContentSubresourceFilterThrottleManager::
+     MaybeCreateAndAddNavigationThrottles(
+         content::NavigationThrottleRegistry& registry) {
+@@ -582,7 +603,12 @@ void ContentSubresourceFilterThrottleManager::
+   CHECK(!navigation_handle.IsSameDocument());
+   CHECK(!ShouldInheritActivation(navigation_handle.GetURL()));
+ 
+-  if (IsInSubresourceFilterRoot(&navigation_handle) && database_manager_) {
++  if (IsInSubresourceFilterRoot(&navigation_handle) &&
++      BroPageActivationThrottleFactory()) {
++    registry.AddThrottle(BroPageActivationThrottleFactory().Run(
++        registry, profile_interaction_manager_.get()));
++  } else if (IsInSubresourceFilterRoot(&navigation_handle) &&
++             database_manager_) {
+     registry.AddThrottle(std::make_unique<SafeBrowsingPageActivationThrottle>(
+         registry, profile_interaction_manager_.get(), database_manager_));
+   }
+@@ -832,6 +858,12 @@ ContentSubresourceFilterThrottleManager::GetAdEvidenceForFrame(
+ }
+ 
+ void ContentSubresourceFilterThrottleManager::DidDisallowFirstSubresource() {
++  // Bro: its shield counts what is blocked, instead of Chromium's "intrusive
++  // ads blocked" UI.
++  if (bro::adblock::IsActive()) {
++    bro::adblock::OnFirstLoadDisallowed(&receiver_.CurrentTargetFrame());
++    return;
++  }
+   MaybeShowNotification(&receiver_.CurrentTargetFrame());
+ }
+ 
+@@ -852,6 +884,8 @@ void ContentSubresourceFilterThrottleManager::FrameIsAd() {
+ 
+ void ContentSubresourceFilterThrottleManager::SetDocumentLoadStatistics(
+     mojom::DocumentLoadStatisticsPtr statistics) {
++  bro::adblock::OnLoadsDisallowed(&receiver_.CurrentTargetFrame(),
++                                  statistics->num_loads_disallowed);
+   if (statistics_) {
+     statistics_->OnDocumentLoadStatistics(*statistics);
+   }
+diff --git a/components/subresource_filter/content/browser/content_subresource_filter_throttle_manager.h b/components/subresource_filter/content/browser/content_subresource_filter_throttle_manager.h
+index 2852732513090..7ee97643b225e 100644
+--- a/components/subresource_filter/content/browser/content_subresource_filter_throttle_manager.h
++++ b/components/subresource_filter/content/browser/content_subresource_filter_throttle_manager.h
+@@ -10,6 +10,7 @@
+ #include <optional>
+ #include <vector>
+ 
++#include "base/functional/callback.h"
+ #include "base/gtest_prod_util.h"
+ #include "base/memory/raw_ptr.h"
+ #include "base/memory/raw_ref.h"
+@@ -17,6 +18,7 @@
+ #include "base/supports_user_data.h"
+ #include "components/safe_browsing/core/browser/db/database_manager.h"
+ #include "components/subresource_filter/content/browser/safe_browsing_child_navigation_throttle.h"
++#include "components/subresource_filter/content/browser/safe_browsing_page_activation_throttle.h"
+ #include "components/subresource_filter/content/mojom/subresource_filter.mojom.h"
+ #include "components/subresource_filter/core/browser/verified_ruleset_dealer.h"
+ #include "components/subresource_filter/core/common/activation_decision.h"
+@@ -27,6 +29,7 @@
+ 
+ namespace content {
+ class NavigationHandle;
++class NavigationThrottle;
+ class NavigationThrottleRegistry;
+ class Page;
+ class RenderFrameHost;
+@@ -213,6 +216,15 @@ class ContentSubresourceFilterThrottleManager
+ 
+   static void LogAction(SubresourceFilterAction action);
+ 
++  // Bro: when set, `factory` makes the throttle that decides page activation
++  // instead of the Safe Browsing one.
++  using PageActivationThrottleFactory =
++      base::RepeatingCallback<std::unique_ptr<content::NavigationThrottle>(
++          content::NavigationThrottleRegistry&,
++          SafeBrowsingPageActivationThrottle::Delegate*)>;
++  static void SetPageActivationThrottleFactory(
++      PageActivationThrottleFactory factory);
++
+   void UpdateToAdFrameForTesting(content::RenderFrameHost* render_frame_host);
+ 
+   // Returns the matching FrameAdEvidence for the frame indicated by

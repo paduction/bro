@@ -1,0 +1,70 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Bro <contact@browith.me>
+Date: Wed, 25 Nov 2026 17:30:32 +0100
+Subject: [PATCH] =?UTF-8?q?Little=20Bro=20:=20=E2=8C=A5=E2=8C=98N=20ouvre?=
+ =?UTF-8?q?=20un=20Little=20Bro=20(Fichier=20=E2=80=BA=20Nouveau=20Little?=
+ =?UTF-8?q?=20Bro),=20=C2=AB=20Ouvrir=20dans=20une=20nouvelle=20fen=C3=AAt?=
+ =?UTF-8?q?re=20=C2=BB=20passe=20=C3=A0=20=E2=87=A7=E2=8C=A5=E2=8C=98N?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+
+diff --git a/chrome/app/chrome_command_ids.h b/chrome/app/chrome_command_ids.h
+index 163149305cebf..816dc3e5991f1 100644
+--- a/chrome/app/chrome_command_ids.h
++++ b/chrome/app/chrome_command_ids.h
+@@ -106,7 +106,8 @@
+ #define IDC_BRO_LAYOUT_9                34839
+ #define IDC_BRO_FOCUS                   34840
+ #define IDC_BRO_READER                  34841
+-#define IDC_BRO_LAST                    34841
++#define IDC_BRO_LITTLE_BRO              34842
++#define IDC_BRO_LAST                    34842
+ #define IDC_TOGGLE_VERTICAL_TABS        34058
+ #define IDC_VERTICAL_TABS_SEND_FEEDBACK 34059
+ #define IDC_TOGGLE_VERTICAL_TABS_EXPAND_ON_HOVER 34060
+diff --git a/chrome/browser/global_keyboard_shortcuts_mac.mm b/chrome/browser/global_keyboard_shortcuts_mac.mm
+index af385cf71f5a7..32129fe6f0976 100644
+--- a/chrome/browser/global_keyboard_shortcuts_mac.mm
++++ b/chrome/browser/global_keyboard_shortcuts_mac.mm
+@@ -118,7 +118,9 @@ CommandForKeyEventResult ShortcutCommand(int cmd) {
+       {true,  false, false, true,  kVK_ANSI_G,            IDC_BRO_SLEEP_BACKGROUND_TABS},
+       {true,  false, false, true,  kVK_ANSI_S,            IDC_BRO_TOGGLE_SPLIT},
+       {true,  true,  false, false, kVK_ANSI_K,            IDC_BRO_CLEAN_TODAY},
+-      {true,  false, false, true,  kVK_ANSI_N,            IDC_BRO_MOVE_TO_NEW_WINDOW},
++      // ⌥⌘N: Little Bro (Little Arc's; also from any app, //bro's hotkey).
++      {true,  false, false, true,  kVK_ANSI_N,            IDC_BRO_LITTLE_BRO},
++      {true,  true,  false, true,  kVK_ANSI_N,            IDC_BRO_MOVE_TO_NEW_WINDOW},
+       // ⇧⌘N stays the private window.
+       {true,  false, true,  false, kVK_ANSI_N,            IDC_BRO_NEW_SPACE},
+       {true,  false, false, true,  kVK_ANSI_R,            IDC_BRO_RESOURCES},
+diff --git a/chrome/browser/ui/cocoa/main_menu_builder.mm b/chrome/browser/ui/cocoa/main_menu_builder.mm
+index c49ca915c5f8e..794e9bf9be78d 100644
+--- a/chrome/browser/ui/cocoa/main_menu_builder.mm
++++ b/chrome/browser/ui/cocoa/main_menu_builder.mm
+@@ -220,6 +220,24 @@
+           .Build();
+   // clang-format on
+ 
++  // Bro: Little Bro, ⌥⌘N (IDC_BRO_LITTLE_BRO, run by the window's sidebar;
++  // from other apps, //bro's hotkey), under the private window.
++  if (!is_pwa) {
++    NSMenuItem* little_bro = [[NSMenuItem alloc]
++        initWithTitle:base::SysUTF16ToNSString(bro::Tr(u"Nouveau Little Bro"))
++               action:@selector(commandDispatch:)
++        keyEquivalent:@"n"];
++    little_bro.keyEquivalentModifierMask =
++        NSEventModifierFlagOption | NSEventModifierFlagCommand;
++    little_bro.tag = IDC_BRO_LITTLE_BRO;
++    little_bro.image = [NSImage imageWithSystemSymbolName:@"macwindow"
++                                 accessibilityDescription:nil];
++    const NSInteger incognito =
++        [item.submenu indexOfItemWithTag:IDC_NEW_INCOGNITO_WINDOW];
++    [item.submenu insertItem:little_bro
++                     atIndex:incognito >= 0 ? incognito + 1
++                                            : item.submenu.numberOfItems];
++  }
+   return item;
+ }
+ 

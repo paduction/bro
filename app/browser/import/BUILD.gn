@@ -1,0 +1,53 @@
+# "Importer": what other browsers keep on this Mac, read for Bro. Only reads
+# (off the UI thread); bro/browser/ui:sidebar writes it through Chromium's
+# services.
+
+source_set("import") {
+  sources = [
+    "arc_archive.cc",
+    "arc_archive.h",
+    "chromium_data.cc",
+    "chromium_data.h",
+    "database_copy.cc",
+    "database_copy.h",
+    "import_source.cc",
+    "import_source.h",
+    "imported_data.cc",
+    "imported_data.h",
+    "merge_plan.cc",
+    "merge_plan.h",
+    "moz_lz4.cc",
+    "moz_lz4.h",
+    "mozilla_data.cc",
+    "mozilla_data.h",
+    "nss_keys.cc",
+    "nss_keys.h",
+    "safari_data.cc",
+    "safari_data.h",
+    "safe_storage.cc",
+    "safe_storage.h",
+    "zen_import.cc",
+    "zen_import.h",
+  ]
+  public_deps = [
+    "//base",
+    "//bro/browser/spaces:arc_import",
+    "//bro/browser/spaces:import_root",
+    "//bro/browser/spaces:prefs",
+    "//sql",
+    "//url",
+  ]
+  deps = [
+    "//bro/browser/spaces:browser_import",
+    "//bro/browser/ui:strings",
+    "//components/password_manager/core/browser/import:csv",
+    "//crypto",
+    "//net",
+    "//third_party/boringssl",
+    "//third_party/zlib/google:zip",
+  ]
+  if (is_mac) {
+    sources += [ "safe_storage_mac.mm" ]
+    frameworks = [ "Security.framework" ]
+  }
+}

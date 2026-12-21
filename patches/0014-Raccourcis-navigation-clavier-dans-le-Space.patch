@@ -1,0 +1,106 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Bro <contact@browith.me>
+Date: Sun, 25 Oct 2026 19:01:52 +0100
+Subject: [PATCH] Raccourcis : navigation clavier dans le Space
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Cmd+1…9, Cmd+9 et Ctrl+Tab suivent l'ordre de la barre latérale Bro
+(favoris ouverts, épinglés ouverts, onglets du jour) au lieu de parcourir
+les onglets de tous les Spaces.
+
+diff --git a/chrome/browser/ui/BUILD.gn b/chrome/browser/ui/BUILD.gn
+index bd06c7866f3df..da08d7442c368 100644
+--- a/chrome/browser/ui/BUILD.gn
++++ b/chrome/browser/ui/BUILD.gn
+@@ -826,7 +826,10 @@ if (!is_android) {
+ 
+   source_set("browser_commands_impl") {
+     sources = [ "browser_commands.cc" ]
+-    public_deps = [ ":browser_commands" ]
++    public_deps = [
++      ":browser_commands",
++      "//bro/browser/ui:tab_navigation",
++    ]
+     deps = [
+       ":accelerator_utils_headers",
+       ":browser_command_controller",
+diff --git a/chrome/browser/ui/browser_commands.cc b/chrome/browser/ui/browser_commands.cc
+index 99a8ccd83b4f7..7cb815de4cb75 100644
+--- a/chrome/browser/ui/browser_commands.cc
++++ b/chrome/browser/ui/browser_commands.cc
+@@ -4,6 +4,8 @@
+ 
+ #include "chrome/browser/ui/browser_commands.h"
+ 
++#include "bro/browser/ui/tab_navigation.h"
++
+ #include <algorithm>
+ #include <memory>
+ #include <numeric>
+@@ -1553,12 +1555,32 @@ bool CanResetZoom(content::WebContents* contents) {
+ void SelectNextTab(BrowserWindowInterface* browser,
+                    TabStripUserGestureDetails gesture_detail) {
+   base::RecordAction(UserMetricsAction("SelectNextTab"));
++  // Bro: inside the active Space, in sidebar order.
++  if (std::optional<tabs::TabInterface*> bro_tab = bro::NavigableTab(
++          browser, browser->GetTabStripModel()->GetActiveTab(),
++          bro::TabNavigation::kNext)) {
++    if (*bro_tab) {
++      browser->GetTabStripModel()->ActivateTab(*bro_tab, gesture_detail);
++    }
++    return;
++  }
++
+   browser->GetTabStripModel()->SelectNextTab(gesture_detail);
+ }
+ 
+ void SelectPreviousTab(BrowserWindowInterface* browser,
+                        TabStripUserGestureDetails gesture_detail) {
+   base::RecordAction(UserMetricsAction("SelectPrevTab"));
++  // Bro: inside the active Space, in sidebar order.
++  if (std::optional<tabs::TabInterface*> bro_tab = bro::NavigableTab(
++          browser, browser->GetTabStripModel()->GetActiveTab(),
++          bro::TabNavigation::kPrevious)) {
++    if (*bro_tab) {
++      browser->GetTabStripModel()->ActivateTab(*bro_tab, gesture_detail);
++    }
++    return;
++  }
++
+   browser->GetTabStripModel()->SelectPreviousTab(gesture_detail);
+ }
+ 
+@@ -1587,6 +1609,15 @@ void MoveTabPrevious(BrowserWindowInterface* browser) {
+ void SelectNumberedTab(BrowserWindowInterface* browser,
+                        int index,
+                        TabStripUserGestureDetails gesture_detail) {
++  // Bro: inside the active Space, in sidebar order.
++  if (std::optional<tabs::TabInterface*> bro_tab = bro::NavigableTab(
++          browser, browser->GetTabStripModel()->GetActiveTab(),
++          bro::TabNavigation::kNumbered, index)) {
++    if (*bro_tab) {
++      browser->GetTabStripModel()->ActivateTab(*bro_tab, gesture_detail);
++    }
++    return;
++  }
+   TabStripModel* model = browser->GetTabStripModel();
+   std::optional<tab_groups::TabGroupId> focused_group =
+       model->GetFocusedGroup();
+@@ -1607,6 +1638,15 @@ void SelectNumberedTab(BrowserWindowInterface* browser,
+ 
+ void SelectLastTab(BrowserWindowInterface* browser,
+                    TabStripUserGestureDetails gesture_detail) {
++  // Bro: inside the active Space, in sidebar order.
++  if (std::optional<tabs::TabInterface*> bro_tab = bro::NavigableTab(
++          browser, browser->GetTabStripModel()->GetActiveTab(),
++          bro::TabNavigation::kLast)) {
++    if (*bro_tab) {
++      browser->GetTabStripModel()->ActivateTab(*bro_tab, gesture_detail);
++    }
++    return;
++  }
+   TabStripModel* model = browser->GetTabStripModel();
+   std::optional<tab_groups::TabGroupId> focused_group =
+       model->GetFocusedGroup();

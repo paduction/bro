@@ -1,0 +1,27 @@
+# Icons of the mockup used by Chromium's own buttons (they take vector
+# icons): the back and forward chevrons, the sidebar and extensions buttons,
+# the extensions menu.
+
+import("//components/vector_icons/vector_icons.gni")
+
+aggregate_vector_icons("bro_vector_icons") {
+  icon_directory = "."
+  sources = [
+    "back.icon",
+    "download.icon",
+    "extensions.icon",
+    "extensions_menu.icon",
+    "forward.icon",
+    "sidebar.icon",
+  ]
+}
+
+source_set("vector_icons") {
+  sources = get_target_outputs(":bro_vector_icons")
+  deps = [
+    ":bro_vector_icons",
+    "//base",
+    "//skia",
+    "//ui/gfx",
+  ]
+}

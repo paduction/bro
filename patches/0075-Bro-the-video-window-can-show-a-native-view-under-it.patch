@@ -1,0 +1,54 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Bro <contact@browith.me>
+Date: Sun, 20 Dec 2026 02:03:42 +0100
+Subject: [PATCH] Bro: the video window can show a native view under its
+ controls
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
+diff --git a/chrome/browser/ui/views/overlay/video_overlay_window_views.cc b/chrome/browser/ui/views/overlay/video_overlay_window_views.cc
+index 90b69aab67760..1c580523494ef 100644
+--- a/chrome/browser/ui/views/overlay/video_overlay_window_views.cc
++++ b/chrome/browser/ui/views/overlay/video_overlay_window_views.cc
+@@ -2080,6 +2080,23 @@ void VideoOverlayWindowViews::BroUpdateCornerRadius() {
+ #endif
+ }
+ 
++void VideoOverlayWindowViews::BroSetNativeVideo() {
++  // Seen through them.
++  window_background_view_->layer()->SetOpacity(0);
++  video_view_->layer()->SetOpacity(0);
++}
++
++gfx::Rect VideoOverlayWindowViews::BroVideoBounds() const {
++  return bro_attached_ ? window_background_view_->bounds()
++                       : video_view_->bounds();
++}
++
++int VideoOverlayWindowViews::BroVideoRadius() const {
++  return bro_attached_                                     ? 7
++         : bro_large_display_ != display::kInvalidDisplayId ? 14
++                                                            : 12;
++}
++
+ void VideoOverlayWindowViews::BroShowLarge(int64_t display_id) {
+   if (!native_widget() ||
+       (display_id == bro_large_display_ &&
+diff --git a/chrome/browser/ui/views/overlay/video_overlay_window_views.h b/chrome/browser/ui/views/overlay/video_overlay_window_views.h
+index 6658a7904c2f6..5340f53843c89 100644
+--- a/chrome/browser/ui/views/overlay/video_overlay_window_views.h
++++ b/chrome/browser/ui/views/overlay/video_overlay_window_views.h
+@@ -155,6 +155,13 @@ class VideoOverlayWindowViews : public content::VideoOverlayWindow,
+   bool ControlsHitTestContainsPoint(const gfx::Point& point);
+   // Bro: docked in the sidebar, the window is neither moved nor resized.
+   bool BroIsDocked() const { return bro_attached_; }
++  // Bro: the video is a native view that the controller keeps under the
++  // window's own painting (bro/browser/ui/webkit_pip.h).
++  void BroSetNativeVideo();
++  gfx::Rect BroVideoBounds() const;
++  int BroVideoRadius() const;
++  bool BroShowsVideo() const { return !bro_audio_mode_; }
++  bro::PipControls* bro_controls() { return bro_controls_; }
+ 
+   // bro::PipDockClient:
+   void OnPipDockChanged() override;

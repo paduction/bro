@@ -1,0 +1,649 @@
+<!doctype html>
+<!--
+  Bro's onboarding (docs/design/etape-3, "Bro - Onboarding"): the welcome,
+  five steps with their animated demos, and the end. Shown in its own window
+  at first launch and from the Help menu (//bro/browser/ui:onboarding).
+  embed.py inlines the {{…}} assets (font, favicons, logo, news.js) into one
+  page, loaded as a data: URL: no network, no privileges.
+  The page talks to its window by its title: "bro:close", "bro:minimize",
+  "bro:fullscreen", "bro:arc-import", "bro:import-more" (the Import pane of
+  the Réglages de Bro), "bro:try:NAME" (news.js), each followed by ":n" to
+  differ from the last one.
+  Its fragment's flags: "en" (in English), "news" ("Quoi de neuf", news.js,
+  instead of the tour), "arc" (Arc is on this Mac: the end
+  asks whether to import from it), "import" (another browser is); the window
+  answers Arc's import in the root's data-arc ("done:SPACES:PINNED:FAVORITES" or "none").
+-->
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Bienvenue dans Bro</title>
+<style>
+@font-face { font-family: 'Sora'; font-weight: 100 800; src: url(data:font/woff2;base64,{{FONT_SORA}}) format('woff2'); }
+/* The prototype's colors (dark), and their light counterpart, by the Mac's
+   appearance. --s-ln is the color of lines and fills: rgba(var(--s-ln), a). */
+:root {
+  --bg: #070A1C;
+  --bg-grad: radial-gradient(110% 80% at 50% 0%, #17215A 0%, #0A0E28 55%, #070A1C 100%);
+  --s-surf: #161C3D; --s-sub: #232A55; --s-card: #0E1330;
+  --s-ink: #F3F4FB; --s-fg2: #B9BCD3; --s-fg3: #9095B2;
+  --s-acc: #A9B8FF; --s-accsoft: rgba(124,108,255,0.22); --s-ln: 255,255,255;
+  --s-shadow: 0 30px 80px rgba(0,0,0,0.45);
+  --s-lift: 0 10px 24px rgba(0,0,0,0.45);
+  --s-glow: rgba(91,124,255,0.28);
+}
+@media (prefers-color-scheme: light) {
+  :root {
+    --bg: #F4F6FC;
+    --bg-grad: radial-gradient(110% 80% at 50% 0%, #DCE3FF 0%, #EEF1FB 55%, #F6F7FC 100%);
+    --s-surf: #FFFFFF; --s-sub: #E3E6F0; --s-card: #F7F8FC;
+    --s-ink: #12152B; --s-fg2: #4B5070; --s-fg3: #6E7393;
+    --s-acc: #3D5BFF; --s-accsoft: rgba(61,91,255,0.12); --s-ln: 20,26,60;
+    --s-shadow: 0 30px 80px rgba(28,38,96,0.16);
+    --s-lift: 0 10px 24px rgba(28,38,96,0.18);
+    --s-glow: rgba(91,124,255,0.18);
+  }
+}
+html, body { margin: 0; height: 100%; background: var(--bg); overflow: hidden; }
+* { box-sizing: border-box; }
+body { font-family: 'Sora', -apple-system, sans-serif; color: var(--s-ink); -webkit-font-smoothing: antialiased; user-select: none; cursor: default; }
+@keyframes ob-up { 0% { opacity: 0; transform: translateY(16px); filter: blur(8px) } 100% { opacity: 1; transform: none; filter: blur(0) } }
+@keyframes ob-in { 0% { opacity: 0 } 100% { opacity: 1 } }
+@keyframes ob-out { 0% { opacity: 1 } 100% { opacity: 0 } }
+@keyframes ob-glow { 0% { opacity: 0 } 50% { opacity: .85 } 100% { opacity: .4 } }
+@keyframes ob-draw { 0% { stroke-dashoffset: 1 } 100% { stroke-dashoffset: 0 } }
+@keyframes ob-pop { 0% { transform: scale(.4); opacity: 0 } 60% { transform: scale(1.08); opacity: 1 } 100% { transform: none; opacity: 1 } }
+@keyframes ob-zone { 0% { opacity: 0 } 25% { opacity: 1 } 80% { opacity: 1 } 100% { opacity: 0 } }
+@keyframes ob-float { 0%, 100% { transform: translateY(0) } 50% { transform: translateY(-8px) } }
+@keyframes nw-fill { 0% { transform: scaleX(0) } 100% { transform: none } }
+@keyframes nw-deeper { 0% { opacity: 0; transform: translateX(28px) } 100% { opacity: 1; transform: none } }
+@keyframes nw-side { 0% { opacity: 0; transform: translateX(-60px) } 100% { opacity: 1; transform: none } }
+.tile { cursor: pointer; box-shadow: 0 0 0 1px rgba(var(--s-ln),0.08); transition: box-shadow 200ms; }
+.tile:hover { box-shadow: 0 0 0 1px rgba(var(--s-ln),0.22), var(--s-lift); }
+.item { cursor: pointer; }
+.item:hover { background: rgba(var(--s-ln),0.06); }
+.list::-webkit-scrollbar { width: 8px; }
+.list::-webkit-scrollbar-thumb { background: rgba(var(--s-ln),0.16); border-radius: 4px; border: 2px solid transparent; background-clip: padding-box; }
+@media (prefers-reduced-motion: reduce) { * { animation-duration: 1ms !important; animation-delay: 0ms !important; transition-duration: 1ms !important; } }
+.primary { background: #0057FF; color: #fff; cursor: pointer; }
+.primary:hover { background: #1A68FF; }
+.ghost { color: var(--s-fg2); cursor: pointer; }
+.ghost:hover { background: rgba(var(--s-ln),0.06); color: var(--s-ink); }
+.soft { background: var(--s-accsoft); color: var(--s-acc); cursor: pointer; }
+.soft:hover { filter: brightness(1.12); }
+.skip { color: var(--s-fg3); cursor: pointer; }
+.skip:hover { background: rgba(var(--s-ln),0.06); color: var(--s-ink); }
+.lights { position: absolute; left: 18px; top: 18px; display: flex; gap: 8px; z-index: 5; }
+.lights > div { width: 12px; height: 12px; border-radius: 50%; display: grid; place-items: center; }
+.lights svg { opacity: 0; }
+.lights:hover svg { opacity: 1; }
+</style>
+</head>
+<body>
+<div id="root"></div>
+<script>
+'use strict';
+
+// ---- Text ------------------------------------------------------------------
+
+const FLAGS = location.hash.slice(1).split(',');
+const EN = FLAGS.includes('en');
+const ENGLISH = {
+  'Bienvenue dans Bro': 'Welcome to Bro',
+  'Une minute pour découvrir l’essentiel.': 'One minute to discover the essentials.',
+  'Commencer': 'Get started',
+  'Passer la visite': 'Skip the tour',
+  'Un Space par contexte': 'One Space per context',
+  'Séparez perso, travail et projets. Chaque Space garde ses onglets, ses dossiers et sa couleur ; vos boutons vous suivent partout.': 'Keep personal, work and projects apart. Each Space keeps its own tabs, folders and color; your buttons follow you everywhere.',
+  'Boutons': 'Buttons',
+  'Vos sites favoris en boutons': 'Your favorite sites as buttons',
+  'Glissez un onglet en haut de la barre latérale pour en faire un bouton. Il reste à portée de clic, et un point rouge signale ses nouveautés.': 'Drag a tab to the top of the sidebar to make it a button. It stays one click away, and a red dot tells you when it has something new.',
+  'Regroupement': 'Grouping',
+  'Jusqu’à 4 onglets par bouton': 'Up to 4 tabs per button',
+  'Déposez un onglet sur un bouton pour le regrouper. Les pastilles sous l’icône montrent l’onglet actif ; cliquez dessus pour passer de l’un à l’autre.': 'Drop a tab on a button to group it. The dots under the icon show the active tab; click them to switch from one to the other.',
+  'Aussi depuis la recherche': 'Also from search',
+  'puis': 'then',
+  'Jusqu’à 4 pages côte à côte': 'Up to 4 pages side by side',
+  'Glissez un onglet sur la page pour diviser l’écran en 2, 3 ou 4 zones. Chaque zone reste une page complète.': 'Drag a tab onto the page to split the screen into 2, 3 or 4 areas. Each area stays a full page.',
+  'Onglets ouverts': 'Open tabs',
+  'Retour': 'Back',
+  'Continuer': 'Continue',
+  'Terminer': 'Finish',
+  'C’est parti': 'Let’s go',
+  'Bro est prêt. Bonne navigation.': 'Bro is ready. Happy browsing.',
+  'Revoir la visite': 'Replay the tour',
+  'Ouvrir Bro': 'Open Bro',
+  'Perso': 'Personal',
+  'Travail': 'Work',
+  'Agenda': 'Calendar',
+  'Vous venez d’Arc ?': 'Coming from Arc?',
+  'Importez vos Spaces et vos favoris.': 'Import your Spaces and favorites.',
+  'Non merci': 'No thanks',
+  'Importer': 'Import',
+  'Importation…': 'Importing…',
+  'Arc est importé': 'Arc is imported',
+  'Déjà importé': 'Already imported',
+  'Rien de nouveau à importer depuis Arc.': 'Nothing new to import from Arc.',
+  'Arc n’a pas pu être lu': 'Arc could not be read',
+  'Réessayez plus tard depuis les Réglages de Bro.': 'Try again later from Bro’s Settings.',
+  'Vous venez d’un autre navigateur ?': 'Coming from another browser?',
+  'Importez vos favoris, votre historique et vos mots de passe.': 'Import your bookmarks, history and passwords.',
+  'Importer la suite…': 'Import the rest…',
+  'Historique et mots de passe peuvent suivre.': 'Your history and passwords can follow.',
+  'Fermer': 'Close',
+  'Réduire': 'Minimize',
+  'Plein écran': 'Full screen',
+};
+const T = s => (EN && ENGLISH[s]) || s;
+if (EN) {
+  document.documentElement.lang = 'en';
+  document.title = 'Welcome to Bro';
+}
+
+// ---- A small renderer: React's createElement, useState and useEffect, with
+// keyed children, enough for the prototype's demos (DOM nodes are kept from
+// one render to the next, so CSS transitions run). ------------------------
+
+const SVG_NS = 'http://www.w3.org/2000/svg';
+const UNITLESS = new Set(['opacity', 'zIndex', 'flex', 'fontWeight', 'lineHeight', 'flexGrow', 'flexShrink', 'order']);
+const SVG_HYPHENATED = new Set(['strokeWidth', 'strokeLinecap', 'strokeLinejoin', 'strokeDasharray', 'stopColor', 'stopOpacity', 'fillOpacity', 'fillRule', 'clipRule']);
+
+function flatten(list, out) {
+  for (const k of list) {
+    if (Array.isArray(k)) flatten(k, out);
+    else if (k != null && k !== false && k !== true) out.push(k);
+  }
+  return out;
+}
+function h(type, props, ...kids) {
+  props = props || {};
+  return { type, props, key: props.key, kids: flatten(kids, []) };
+}
+const isText = v => typeof v === 'string' || typeof v === 'number';
+const same = (a, b) => isText(a) ? isText(b) : !isText(b) && a.type === b.type && a.key === b.key;
+const keyOf = (v, i) => !isText(v) && v.key != null ? 'k:' + v.key : 'i:' + i;
+
+let hooks = null;       // the component being rendered
+let effects = [];       // effects to run after this render
+let scheduled = false;
+let rootRec = null;
+let rootView = null;
+
+function schedule() {
+  if (!scheduled) {
+    scheduled = true;
+    requestAnimationFrame(() => { scheduled = false; renderRoot(); });
+  }
+}
+function useState(init) {
+  const c = hooks, i = c.i++;
+  if (c.slots.length <= i) c.slots.push({ v: typeof init === 'function' ? init() : init });
+  const slot = c.slots[i];
+  return [slot.v, nv => {
+    const v = typeof nv === 'function' ? nv(slot.v) : nv;
+    if (v !== slot.v) { slot.v = v; schedule(); }
+  }];
+}
+function useEffect(fn, deps) {
+  const c = hooks, i = c.i++;
+  if (c.slots.length <= i) c.slots.push({ deps: undefined, cleanup: null });
+  const slot = c.slots[i];
+  if (!deps || !slot.deps || deps.some((d, k) => d !== slot.deps[k])) {
+    slot.deps = deps;
+    effects.push(() => {
+      if (slot.cleanup) slot.cleanup();
+      slot.cleanup = fn() || null;
+    });
+  }
+}
+
+function setStyle(dom, o, n) {
+  for (const k in o) if (!(k in n)) k.startsWith('--') ? dom.style.removeProperty(k) : (dom.style[k] = '');
+  for (const k in n) {
+    if (o[k] === n[k]) continue;
+    const v = n[k];
+    // Custom properties ("--s-surf") go through setProperty.
+    if (k.startsWith('--')) dom.style.setProperty(k, String(v));
+    else dom.style[k] = typeof v === 'number' && !UNITLESS.has(k) ? v + 'px' : (v == null ? '' : String(v));
+  }
+}
+function setProps(dom, o, n, svg) {
+  for (const k in o) {
+    if (k in n || k === 'key' || k === 'style') continue;
+    if (k.startsWith('on')) dom[k.toLowerCase()] = null;
+    else dom.removeAttribute(k === 'className' ? 'class' : k);
+  }
+  for (const k in n) {
+    if (k === 'key') continue;
+    const v = n[k];
+    if (k === 'style') { setStyle(dom, o.style || {}, v || {}); continue; }
+    if (v === o[k]) continue;
+    if (k.startsWith('on')) { dom[k.toLowerCase()] = v; continue; }
+    const name = k === 'className' ? 'class' : svg && SVG_HYPHENATED.has(k) ? k.replace(/[A-Z]/g, c => '-' + c.toLowerCase()) : k;
+    if (v == null || v === false) dom.removeAttribute(name);
+    else dom.setAttribute(name, String(v));
+  }
+}
+
+function renderComponent(rec, v) {
+  const prev = hooks;
+  hooks = rec.comp;
+  hooks.i = 0;
+  const out = v.type(v.props);
+  hooks = prev;
+  return out == null ? '' : out;
+}
+function mount(v, ns) {
+  if (isText(v)) return { v, dom: document.createTextNode(String(v)) };
+  if (typeof v.type === 'function') {
+    const rec = { v, comp: { slots: [], i: 0 } };
+    rec.child = mount(renderComponent(rec, v), ns);
+    rec.dom = rec.child.dom;
+    return rec;
+  }
+  const svg = v.type === 'svg' ? SVG_NS : ns;
+  const dom = svg ? document.createElementNS(svg, v.type) : document.createElement(v.type);
+  setProps(dom, {}, v.props, !!svg);
+  const rec = { v, dom, kids: v.kids.map(k => mount(k, svg)), svg };
+  for (const k of rec.kids) dom.appendChild(k.dom);
+  return rec;
+}
+function unmount(rec) {
+  if (rec.comp) {
+    for (const s of rec.comp.slots) if (s.cleanup) s.cleanup();
+    unmount(rec.child);
+  } else if (rec.kids) {
+    rec.kids.forEach(unmount);
+  }
+}
+// Updates `rec` (in `parent`) to `v`; returns its record.
+function patch(parent, rec, v, ns) {
+  if (!rec || !same(rec.v, v)) {
+    const next = mount(v, ns);
+    if (rec) { parent.replaceChild(next.dom, rec.dom); unmount(rec); }
+    return next;
+  }
+  if (isText(v)) {
+    if (rec.v !== v) rec.dom.nodeValue = String(v);
+    rec.v = v;
+    return rec;
+  }
+  if (rec.comp) {
+    rec.v = v;
+    rec.child = patch(parent, rec.child, renderComponent(rec, v), ns);
+    rec.dom = rec.child.dom;
+    return rec;
+  }
+  setProps(rec.dom, rec.v.props, v.props, !!rec.svg);
+  rec.v = v;
+  const old = new Map(rec.kids.map((r, i) => [keyOf(r.v, i), r]));
+  const next = v.kids.map((k, i) => {
+    const key = keyOf(k, i);
+    const r = old.get(key);
+    old.delete(key);
+    return patch(rec.dom, r, k, rec.svg);
+  });
+  old.forEach(r => { unmount(r); r.dom.remove(); });
+  next.forEach((r, i) => {
+    const at = rec.dom.childNodes[i];
+    if (at !== r.dom) rec.dom.insertBefore(r.dom, at || null);
+  });
+  rec.kids = next;
+  return rec;
+}
+function renderRoot() {
+  effects = [];
+  const root = document.getElementById('root');
+  const v = h(rootView, null);
+  if (!rootRec) { rootRec = mount(v, null); root.appendChild(rootRec.dom); }
+  else rootRec = patch(root, rootRec, v, null);
+  const run = effects;
+  effects = [];
+  run.forEach(f => f());
+}
+
+// ---- The window --------------------------------------------------------------
+
+function send(command) {
+  send.n = (send.n || 0) + 1;
+  document.title = 'bro:' + command + ':' + send.n;
+}
+
+// ---- The prototype's demos (BroWindow's components, unchanged but for the
+// renderer and the bundled favicons) ----------------------------------------
+
+const ce = h;
+const EASE = 'cubic-bezier(0.2,0,0,1)';
+const tr = (props, ms, d) => props.split(',').map(p => `${p.trim()} ${ms || 550}ms ${EASE} ${d || 0}ms`).join(', ');
+const FAVICONS = {
+  'mail.google.com': '{{FAV:mail.google.com}}',
+  'web.whatsapp.com': '{{FAV:web.whatsapp.com}}',
+  'youtube.com': '{{FAV:youtube.com}}',
+  'spotify.com': '{{FAV:spotify.com}}',
+  'slack.com': '{{FAV:slack.com}}',
+  'figma.com': '{{FAV:figma.com}}',
+  'linear.app': '{{FAV:linear.app}}',
+  'notion.so': '{{FAV:notion.so}}',
+  'drive.google.com': '{{FAV:drive.google.com}}',
+  'docs.google.com': '{{FAV:docs.google.com}}',
+  'calendar.google.com': '{{FAV:calendar.google.com}}',
+  'meet.google.com': '{{FAV:meet.google.com}}',
+};
+const FI = d => `center / contain no-repeat url("${FAVICONS[d]}")`;
+const fav = (d, z, x) => ce('div', { style: Object.assign({ width: z || 16, height: z || 16, flex: 'none', borderRadius: 4, background: FI(d) }, x) });
+const line = (w, x) => ce('div', { style: Object.assign({ height: 7, width: w, borderRadius: 4, background: 'var(--s-sub)', flex: 'none' }, x) });
+const FRAME = { position: 'relative', width: '100%', height: 380, borderRadius: 16, background: 'var(--s-surf)', boxShadow: '0 0 0 1px rgba(var(--s-ln),0.07), var(--s-shadow)', overflow: 'hidden', fontSize: 13, color: 'var(--s-ink)' };
+const CURSOR = () => ce('svg', { width: 16, height: 16, viewBox: '0 0 16 16', style: { display: 'block', filter: 'drop-shadow(0 1px 2px rgba(0,0,0,0.4))' } },
+  ce('path', { d: 'M3 1.5v11l3-2.6 2 4.4 2-.9-2-4.3h4z', fill: '#0A0D1F', stroke: '#fff', strokeWidth: 1.2, strokeLinejoin: 'round' }));
+const cursorAt = (l, t, on, ms) => ce('div', { style: { position: 'absolute', left: l, top: t, zIndex: 6, opacity: on ? 1 : 0, pointerEvents: 'none', transition: tr('left, top', ms || 600) + ', opacity 250ms' } }, ce(CURSOR));
+function useLoop(durs) {
+  const [i, setI] = useState(0);
+  useEffect(() => { const id = setTimeout(() => setI(x => (x + 1) % durs.length), durs[i]); return () => clearTimeout(id); }, [i]);
+  return i;
+}
+function Flyer({ from, to, delay, dur, children }) {
+  const [go, setGo] = useState(false);
+  useEffect(() => { const id = setTimeout(() => setGo(true), delay || 120); return () => clearTimeout(id); }, []);
+  const p = go ? to : from;
+  return ce('div', { style: { position: 'absolute', left: p.left, top: p.top, zIndex: 5, pointerEvents: 'none', transition: tr('left, top', dur || 800) } }, children);
+}
+// Children are passed as the `children` prop, as React does.
+const flyer = (props, child) => ce(Flyer, Object.assign({}, props, { children: child }));
+const SB_W = 200;
+const sidebar = (...kids) => ce('div', { style: { position: 'absolute', left: 0, top: 0, bottom: 0, width: SB_W, padding: 10, borderRight: '1px solid rgba(var(--s-ln),0.06)', background: 'rgba(var(--s-ln),0.02)' } }, ...kids);
+const page = (accent, extra) => ce('div', { style: { position: 'absolute', left: SB_W, right: 0, top: 0, bottom: 0, padding: 10 } },
+  ce('div', { style: { width: '100%', height: '100%', borderRadius: 10, background: 'var(--s-card)', boxShadow: 'inset 0 0 0 1px rgba(var(--s-ln),0.05)', padding: 16, display: 'flex', flexDirection: 'column', gap: 10, overflow: 'hidden' } },
+    ce('div', { style: { height: 96, borderRadius: 8, background: accent, opacity: 0.35, transition: 'background 500ms' } }), line('70%'), line('86%'), line('52%'), line('64%'), extra));
+const NOTCH = { WebkitMaskImage: 'radial-gradient(circle 5px at 17px 1px, transparent 5px, #000 5.5px)', maskImage: 'radial-gradient(circle 5px at 17px 1px, transparent 5px, #000 5.5px)' };
+const btn = (d, x, kids) => ce('div', { style: Object.assign({ position: 'relative', height: 40, borderRadius: 10, background: 'rgba(var(--s-ln),0.07)', display: 'grid', placeItems: 'center', transition: 'background 200ms, box-shadow 200ms' }, x) }, d ? fav(d, 18, kids ? NOTCH : null) : null, kids);
+const row = (d, n, x) => ce('div', { style: Object.assign({ height: 32, padding: '0 8px', display: 'flex', alignItems: 'center', gap: 10, borderRadius: 8 }, x) }, fav(d), ce('span', { style: { whiteSpace: 'nowrap', overflow: 'hidden' } }, n));
+const divider = () => ce('div', { style: { height: 1, margin: '12px 8px 8px', background: 'rgba(var(--s-ln),0.1)' } });
+
+function SpacesDemo() {
+  const i = useLoop([2300, 2300, 2300]);
+  const S = [
+    { n: T('Perso'), c: '#0057FF', tabs: [['mail.google.com', 'Gmail'], ['web.whatsapp.com', 'WhatsApp'], ['youtube.com', 'YouTube'], ['spotify.com', 'Spotify']] },
+    { n: T('Travail'), c: '#7C6CFF', tabs: [['slack.com', 'Slack'], ['figma.com', 'Figma'], ['linear.app', 'Linear'], ['notion.so', 'Notion']] },
+    { n: 'Client', c: '#E58BF0', tabs: [['drive.google.com', 'Drive'], ['docs.google.com', 'Docs'], ['calendar.google.com', T('Agenda')], ['meet.google.com', 'Meet']] },
+  ];
+  return ce('div', { style: FRAME },
+    ce('div', { style: { position: 'absolute', inset: 0, background: S[i].c, opacity: 0.1, transition: 'background 600ms' } }),
+    sidebar(
+      ce('div', { style: { position: 'relative', height: 28, overflow: 'hidden' } },
+        S.map((s, k) => ce('div', { key: k, style: { position: 'absolute', inset: 0, padding: '0 8px', display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, fontWeight: 600, opacity: k === i ? 1 : 0, transform: `translateX(${(k - i) * 24}px)`, transition: tr('opacity, transform', 500) } },
+          ce('div', { style: { width: 8, height: 8, borderRadius: '50%', background: s.c } }), s.n))),
+      ce('div', { style: { position: 'absolute', left: 0, right: 0, bottom: 14, display: 'flex', justifyContent: 'center', alignItems: 'center', gap: 10 } },
+        S.map((s, k) => ce('div', { key: k, style: { width: 18, height: 18, borderRadius: '50%', display: 'grid', placeItems: 'center', boxShadow: k === i ? `0 0 0 1.5px ${s.c}` : '0 0 0 1.5px transparent', transition: 'box-shadow 300ms' } },
+          ce('div', { style: { width: 8, height: 8, borderRadius: '50%', background: k === i ? s.c : 'rgba(var(--s-ln),0.3)', transition: 'background 300ms' } })))),
+      cursorAt(`calc(50% + ${(i + 1) % 3 * 28 - 28 + 4}px)`, 'calc(100% - 22px)', true, 500),
+      ce('div', { style: { position: 'relative', overflow: 'hidden', marginTop: 6 } },
+        ce('div', { style: { display: 'flex', width: '300%', transform: `translateX(-${i * 100 / 3}%)`, transition: tr('transform', 700) } },
+          S.map((s, k) => ce('div', { key: k, style: { width: '33.3333%', display: 'flex', flexDirection: 'column', gap: 2, opacity: k === i ? 1 : 0.25, transition: 'opacity 500ms' } },
+            s.tabs.map(([d, n], j) => row(d, n, { background: j === 0 ? 'rgba(var(--s-ln),0.08)' : 'transparent' }))))))),
+    page(S[i].c));
+}
+
+function ButtonsDemo() {
+  const i = useLoop([1100, 1000, 1100, 2400]);
+  const placed = i >= 2, badge = i >= 3, G = 6, CW = (SB_W - 20 - 3 * G) / 4;
+  const grid = ['mail.google.com', 'web.whatsapp.com', 'slack.com'];
+  const list = [['youtube.com', 'YouTube'], ['notion.so', 'Notion'], ['figma.com', 'Figma'], ['drive.google.com', 'Drive']];
+  // News: Bro's red dot on the icon's corner, in a notch cut in it.
+  const bdg = () => ce('div', { style: { position: 'absolute', left: 'calc(50% + 4.5px)', top: 'calc(50% - 11.5px)', width: 7, height: 7, borderRadius: '50%', background: '#FF3B30', animation: 'ob-pop 450ms cubic-bezier(.34,1.56,.64,1) both' } });
+  return ce('div', { style: FRAME },
+    sidebar(
+      ce('div', { style: { display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0,1fr))', gap: G } },
+        grid.map((d, k) => btn(d, { key: k }, badge && k < 2 ? bdg() : null)),
+        placed ? ce('div', { key: 'y', style: { animation: 'ob-pop 500ms cubic-bezier(.34,1.56,.64,1) both' } }, btn('youtube.com', { background: 'rgba(var(--s-ln),0.12)' })) : btn(null, { boxShadow: i === 1 ? 'inset 0 0 0 1.5px var(--s-acc)' : 'inset 0 0 0 1px rgba(var(--s-ln),0.08)', background: i === 1 ? 'var(--s-accsoft)' : 'transparent' })),
+      divider(),
+      list.map(([d, n], k) => ce('div', { key: k, style: { height: k === 0 && placed ? 0 : 32, opacity: k === 0 && (placed || i === 1) ? 0 : 1, overflow: 'hidden', transition: `height 400ms ${EASE}, opacity 200ms` } }, row(d, n)))),
+    page('#0057FF'),
+    i === 1 ? flyer({ key: 'f', from: { left: 18, top: 90 }, to: { left: 10 + 3 * (CW + G), top: 10 }, dur: 750 },
+      ce('div', { style: { position: 'relative', width: CW, height: 40, borderRadius: 10, background: 'var(--s-surf)', display: 'grid', placeItems: 'center', boxShadow: 'var(--s-lift), 0 0 0 1px rgba(var(--s-ln),0.12)' } }, fav('youtube.com', 18),
+        ce('div', { style: { position: 'absolute', right: -6, bottom: -12 } }, ce(CURSOR)))) : null);
+}
+
+function GroupDemo() {
+  const i = useLoop([1100, 1000, 1300, 1000, 1300, 1600, 1400]);
+  const G = 6, CW = (SB_W - 20 - 3 * G) / 4, TL = 10 + 2 * (CW + G);
+  const tabs = [['notion.so', 'Notion'], ['docs.google.com', 'Docs'], ['drive.google.com', 'Drive']];
+  const n = i >= 4 ? 3 : i >= 2 ? 2 : 1, act = i >= 5 ? 0 : n - 1, over = i === 1 || i === 3;
+  const grid = ['mail.google.com', 'slack.com', null, 'figma.com'];
+  const target = ce('div', { key: 't', style: { position: 'relative', height: 40, borderRadius: 10, background: over ? 'var(--s-accsoft)' : 'rgba(var(--s-ln),0.12)', boxShadow: over ? 'inset 0 0 0 1.5px var(--s-acc)' : 'none', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', transition: 'background 200ms, box-shadow 200ms' } },
+    ce('div', { key: act, style: { marginTop: n > 1 ? -6 : 0, transition: 'margin 200ms', animation: 'ob-in 250ms ease both' } }, fav(tabs[act][0], 18)),
+    n > 1 ? ce('div', { style: { position: 'absolute', left: '50%', bottom: 5, transform: 'translateX(-50%)', display: 'flex', gap: 3 } },
+      tabs.slice(0, n).map((t, k) => ce('div', { key: k, style: { width: k === act ? 10 : 4, height: 4, borderRadius: 2, background: k === act ? 'var(--s-ink)' : 'rgba(var(--s-ln),0.35)', transition: tr('width, background', 220) } }))) : null);
+  const drag = (d, top) => flyer({ key: 'f' + i, from: { left: 18, top }, to: { left: TL, top: 10 }, dur: 750 },
+    ce('div', { style: { position: 'relative', width: CW, height: 40, borderRadius: 10, background: 'var(--s-surf)', display: 'grid', placeItems: 'center', boxShadow: 'var(--s-lift), 0 0 0 1px rgba(var(--s-ln),0.12)' } }, fav(d, 18),
+      ce('div', { style: { position: 'absolute', right: -6, bottom: -12 } }, ce(CURSOR))));
+  const gone = k => (k === 1 && i >= 1) || (k === 2 && i >= 3);
+  return ce('div', { style: FRAME },
+    sidebar(
+      ce('div', { style: { display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0,1fr))', gap: G } }, grid.map((d, k) => d ? btn(d, { key: k }) : target)),
+      divider(),
+      [tabs[1], tabs[2], ['calendar.google.com', T('Agenda')]].map(([d, nm], k) => ce('div', { key: k, style: { height: gone(k + 1) && !(over && i === (k ? 3 : 1)) ? 0 : 32, opacity: gone(k + 1) ? 0 : 1, overflow: 'hidden', transition: `height 400ms ${EASE}, opacity 200ms` } }, row(d, nm)))),
+    page(['#7C6CFF', '#5BB4FF', '#34C38F'][act]),
+    i === 1 ? drag('docs.google.com', 90) : null,
+    i === 3 ? drag('drive.google.com', 90) : null,
+    cursorAt(TL + CW / 2 - 6, 44, i >= 5, 500));
+}
+
+const PANE_C = ['#0057FF', '#7C6CFF', '#E58BF0', '#5BB4FF'];
+const PANE_D = ['notion.so', 'figma.com', 'slack.com', 'linear.app'];
+const LAYOUT = [[[0, 0, 100, 100]], [[0, 0, 50, 100], [50, 0, 50, 100]], [[0, 0, 50, 100], [50, 0, 50, 50], [50, 50, 50, 50]], [[0, 0, 50, 50], [50, 0, 50, 50], [50, 50, 50, 50], [0, 50, 50, 50]]];
+const ZONES = [[50, 0, 50, 100], [50, 50, 50, 50], [0, 50, 50, 50]];
+function SplitDemo() {
+  const i = useLoop([1000, 1300, 900, 1300, 900, 1300, 2400]);
+  const n = [1, 1, 2, 2, 3, 3, 4][i], drag = i % 2 === 1 ? (i - 1) / 2 : -1, lay = LAYOUT[n - 1], SB = 26;
+  const zc = z => ({ left: `calc(${SB + (100 - SB) * (z[0] + z[2] / 2) / 100}% - 45px)`, top: `calc(${z[1] + z[3] / 2}% - 15px)` });
+  return ce('div', { style: FRAME },
+    ce('div', { style: { position: 'absolute', left: 0, top: 0, bottom: 0, width: SB + '%', padding: 10, display: 'flex', flexDirection: 'column', gap: 4, borderRight: '1px solid rgba(var(--s-ln),0.06)', background: 'rgba(var(--s-ln),0.02)' } },
+      PANE_D.map((d, k) => ce('div', { key: k, style: { height: 32, padding: '0 8px', display: 'flex', alignItems: 'center', gap: 8, borderRadius: 8, background: k < n ? 'rgba(var(--s-ln),0.08)' : 'transparent', transition: 'background 300ms' } }, fav(d, 14), line('60%', { height: 6 })))),
+    ce('div', { style: { position: 'absolute', left: SB + '%', right: 0, top: 0, bottom: 0, padding: 8 } },
+      ce('div', { style: { position: 'relative', width: '100%', height: '100%' } },
+        PANE_C.map((c, k) => { const r = lay[k] || ZONES[k - 1], on = k < n;
+          return ce('div', { key: k, style: { position: 'absolute', left: r[0] + '%', top: r[1] + '%', width: r[2] + '%', height: r[3] + '%', padding: 3, opacity: on ? 1 : 0, transform: on ? 'none' : 'scale(0.9)', transition: tr('left, top, width, height, opacity, transform') } },
+            ce('div', { style: { width: '100%', height: '100%', borderRadius: 10, background: 'var(--s-card)', boxShadow: 'inset 0 0 0 1px rgba(var(--s-ln),0.06)', overflow: 'hidden', display: 'flex', flexDirection: 'column', gap: 7, padding: 9 } },
+              ce('div', { style: { display: 'flex', alignItems: 'center', gap: 6 } }, fav(PANE_D[k], 12), line('40%', { height: 5 })),
+              ce('div', { style: { height: '30%', minHeight: 14, borderRadius: 6, background: c, opacity: 0.6 } }), line('80%'), line('55%'))); }),
+        drag >= 0 ? ce('div', { key: 'z' + i, style: { position: 'absolute', left: ZONES[drag][0] + '%', top: ZONES[drag][1] + '%', width: ZONES[drag][2] + '%', height: ZONES[drag][3] + '%', padding: 3, animation: 'ob-zone 1300ms ease both', zIndex: 3 } },
+          ce('div', { style: { width: '100%', height: '100%', borderRadius: 10, background: 'var(--s-accsoft)', boxShadow: 'inset 0 0 0 1.5px var(--s-acc)' } })) : null)),
+    drag >= 0 ? flyer({ key: 'c' + i, from: { left: '12px', top: (10 + (drag + 1) * 36) + 'px' }, to: zc(ZONES[drag]) },
+      ce('div', { style: { position: 'relative', width: 90, height: 30, padding: '0 8px', display: 'flex', alignItems: 'center', gap: 8, borderRadius: 8, background: 'var(--s-surf)', boxShadow: 'var(--s-lift), 0 0 0 1px rgba(var(--s-ln),0.12)' } },
+        fav(PANE_D[drag + 1], 14), line('100%', { height: 6, flex: 1 }),
+        ce('div', { style: { position: 'absolute', right: -4, bottom: -12 } }, ce(CURSOR)))) : null);
+}
+
+const PILL = 'M0 405.11C0 317.357 70.4885 246.219 157.44 246.219H367.761C454.05 246.219 524 317.418 524 404.501C524 492.254 453.512 564 366.56 564H48.0734C21.5232 564 0 542.279 0 515.484V405.11Z';
+const WAVE = 'M0.042252 157.679C0.0414687 70.5954 69.9921 0 156.281 0H339.814C402.398 0 453.133 51.2016 453.133 114.362C453.133 172.56 416.355 224.106 361.908 243.28C264.094 277.727 222.55 296.289 162.246 343.252C85.9298 402.684 41.0715 474.852 5.46552 537.316C4.89919 538.31 1.19573 528.826 0.0455032 519.123L0.042252 157.679Z';
+function TraceLogo() {
+  const u = 'obl', A = (n, d, dl, e = 'cubic-bezier(.22,1,.36,1)') => `${n} ${d}s ${e} ${dl}s both`;
+  const stop = (o, c, op = 1) => ce('stop', { key: o, offset: o, stopColor: c, stopOpacity: op });
+  const lg = (id, x1, y1, x2, y2, s) => ce('linearGradient', { id, x1, y1, x2, y2, gradientUnits: 'userSpaceOnUse' }, s.map(a => stop(...a)));
+  const st = (d, dl) => ce('path', { d, pathLength: 1, fill: 'none', stroke: `url(#${u}${d === PILL ? 'p' : 'w'})`, strokeWidth: 9, strokeLinecap: 'round', strokeLinejoin: 'round', strokeDasharray: 1, style: { strokeDashoffset: 1, animation: A('ob-draw', 1.35, dl, 'cubic-bezier(.65,0,.35,1)') } });
+  return ce('svg', { width: '100%', height: '100%', viewBox: '0 0 524 564', style: { overflow: 'visible', display: 'block' } },
+    ce('defs', null,
+      lg(u + 'p', 566.064, 277.755, 211.069, 136.343, [[0, '#F8E9FF'], [0.24, '#EBC7F9'], [1, '#1151F4']]),
+      lg(u + 'w', 401.413, 231.058, 19.5168, 83.6329, [[0, '#EBC7F9'], [1, '#1151F4']]),
+      lg(u + 'g', 453.092, 110.374, 134.679, 105.222, [[0, '#FFFFFF'], [1, '#999999', 0]]),
+      ce('filter', { id: u + 'b', x: '-60%', y: '-60%', width: '220%', height: '220%' }, ce('feGaussianBlur', { stdDeviation: 46 }))),
+    ce('g', { filter: `url(#${u}b)`, style: { animation: A('ob-glow', 1.6, 1.1, 'ease-out') } }, ce('path', { d: PILL, fill: `url(#${u}p)` }), ce('path', { d: WAVE, fill: `url(#${u}w)` })),
+    ce('g', { style: { animation: A('ob-in', 0.7, 1.25, 'ease-out') } }, ce('path', { d: PILL, fill: `url(#${u}p)` }), ce('path', { d: WAVE, fill: `url(#${u}w)` }), ce('path', { d: WAVE, fill: `url(#${u}g)`, fillOpacity: 0.4 })),
+    ce('g', { style: { animation: A('ob-out', 0.5, 1.75, 'ease-in') } }, st(PILL, 0), st(WAVE, 0.25)));
+}
+
+// ---- The tour (the prototype's template and Component) ------------------------
+
+const DEMOS = [SpacesDemo, ButtonsDemo, GroupDemo, SplitDemo, EyeDemo];
+const N = DEMOS.length;
+const STEPS = [
+  ['Spaces', 'Un Space par contexte', 'Séparez perso, travail et projets. Chaque Space garde ses onglets, ses dossiers et sa couleur ; vos boutons vous suivent partout.'],
+  ['Boutons', 'Vos sites favoris en boutons', 'Glissez un onglet en haut de la barre latérale pour en faire un bouton. Il reste à portée de clic, et un point rouge signale ses nouveautés.'],
+  ['Regroupement', 'Jusqu’à 4 onglets par bouton', 'Déposez un onglet sur un bouton pour le regrouper. Les pastilles sous l’icône montrent l’onglet actif ; cliquez dessus pour passer de l’un à l’autre.'],
+  ['Split screen', 'Jusqu’à 4 pages côte à côte', 'Glissez un onglet sur la page pour diviser l’écran en 2, 3 ou 4 zones. Chaque zone reste une page complète.'],
+  ['Onglets ouverts', 'Tous les onglets, ou seulement les ouverts', 'Passez la souris sur le nom du Space, puis cliquez sur l’œil. Les onglets fermés se cachent ; un autre clic les ramène.'],
+];
+const UP = (ms, delay) => `ob-up ${ms}ms cubic-bezier(.22,1,.36,1) ${delay || 0}ms both`;
+const ARROW = size => ce('svg', { width: size, height: size, viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor', strokeWidth: 2, strokeLinecap: 'round', strokeLinejoin: 'round' }, ce('path', { d: 'M3 8h10M9 4l4 4-4 4' }));
+const KEY = t => ce('span', { style: { height: 24, padding: '0 8px', borderRadius: 6, background: 'rgba(var(--s-ln),0.08)', boxShadow: 'inset 0 -1px 0 rgba(var(--s-ln),0.08)', color: 'var(--s-ink)', fontWeight: 600, display: 'flex', alignItems: 'center' } }, t);
+const button = (cls, style, text, onClick) => ce('div', { className: cls, role: 'button', 'aria-label': text, onClick, style }, text);
+
+// The window's buttons (macOS's, drawn: the window has no frame of its own).
+function Lights() {
+  const glyph = d => ce('svg', { width: 8, height: 8, viewBox: '0 0 8 8', fill: 'none', stroke: 'rgba(0,0,0,0.55)', strokeWidth: 1.2, strokeLinecap: 'round' }, ce('path', { d }));
+  const light = (color, title, command, d) => ce('div', { role: 'button', 'aria-label': T(title), title: T(title), onClick: () => send(command), style: { background: color } }, glyph(d));
+  return ce('div', { className: 'lights' },
+    light('#FF5F57', 'Fermer', 'close', 'M2 2l4 4M6 2L2 6'),
+    light('#FEBC2E', 'Réduire', 'minimize', 'M1.5 4h5'),
+    light('#28C840', 'Plein écran', 'fullscreen', 'M2.2 5.8V2.2h3.6M5.8 2.2v3.6H2.2'));
+}
+
+// The question at the end. With the "arc" flag: ask, then importing, done or
+// none. With "import": other (another browser). Gone once declined.
+let arc = { state: FLAGS.includes('arc') ? 'ask' : FLAGS.includes('import') ? 'other' : 'off' };
+new MutationObserver(() => {
+  const answer = (document.documentElement.dataset.arc || '').split(':');
+  if (answer[0] === 'done' || answer[0] === 'none') {
+    arc = { state: answer[0], counts: answer.slice(1).map(Number) };
+    schedule();
+  }
+}).observe(document.documentElement, { attributes: true, attributeFilter: ['data-arc'] });
+
+// "3 Spaces, 12 onglets épinglés et 5 favoris." (only what came in).
+function arcCounts([spaces, pinned, favorites]) {
+  const n = (k, one, many) => k === 1 ? `1 ${one}` : `${k} ${many}`;
+  const parts = [];
+  if (spaces) parts.push(n(spaces, 'Space', 'Spaces'));
+  if (pinned) parts.push(EN ? n(pinned, 'pinned tab', 'pinned tabs') : n(pinned, 'onglet épinglé', 'onglets épinglés'));
+  if (favorites) parts.push(EN ? n(favorites, 'favorite', 'favorites') : n(favorites, 'favori', 'favoris'));
+  const last = parts.pop();
+  return (parts.length ? parts.join(', ') + (EN ? ' and ' : ' et ') + last : last) + '.';
+}
+
+function ArcCard() {
+  const s = arc.state;
+  const got = s === 'done' && arc.counts.some(k => k > 0);
+  const title = s === 'other' ? 'Vous venez d’un autre navigateur ?' : s === 'none' ? 'Arc n’a pas pu être lu' : s === 'done' ? (got ? 'Arc est importé' : 'Déjà importé') : 'Vous venez d’Arc ?';
+  const sub = s === 'other' ? T('Importez vos favoris, votre historique et vos mots de passe.') : s === 'none' ? T('Réessayez plus tard depuis les Réglages de Bro.') : s === 'done' ? (got ? arcCounts(arc.counts) : T('Rien de nouveau à importer depuis Arc.')) + ' ' + T('Historique et mots de passe peuvent suivre.') : T('Importez vos Spaces et vos favoris.');
+  const icon = s === 'done'
+    ? ce('path', { d: 'M3.5 8.5l3 3 6-7' })
+    : ce('path', { d: 'M8 2.5v7.5M4.8 7l3.2 3.2L11.2 7M3 13h10' });
+  const small = { height: 36, padding: '0 16px', borderRadius: 999, display: 'flex', alignItems: 'center', fontSize: 13, fontWeight: 600, whiteSpace: 'nowrap', flex: 'none' };
+  return ce('div', { style: { marginTop: 36, width: 540, padding: '14px 14px 14px 16px', borderRadius: 18, background: 'var(--s-surf)', boxShadow: '0 0 0 1px rgba(var(--s-ln),0.07), var(--s-lift)', display: 'flex', alignItems: 'center', gap: 14, textAlign: 'left', animation: UP(800, 500) } },
+    ce('div', { style: { width: 40, height: 40, borderRadius: 12, flex: 'none', display: 'grid', placeItems: 'center', background: 'var(--s-accsoft)', color: 'var(--s-acc)' } },
+      ce('svg', { width: 18, height: 18, viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor', strokeWidth: 1.8, strokeLinecap: 'round', strokeLinejoin: 'round' }, icon)),
+    ce('div', { style: { flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 3 } },
+      ce('div', { style: { fontSize: 15, fontWeight: 600 } }, T(title)),
+      ce('div', { style: { fontSize: 13, lineHeight: 1.4, color: 'var(--s-fg2)' } }, sub)),
+    s === 'ask' || s === 'other' ? button('ghost', small, T('Non merci'), () => { arc = { state: 'off' }; schedule(); }) : null,
+    s === 'ask' ? button('soft', small, T('Importer'), () => { arc = { state: 'importing' }; schedule(); send('arc-import'); }) : null,
+    s === 'other' ? button('soft', small, T('Importer'), () => send('import-more')) : null,
+    s === 'done' ? button('soft', small, T('Importer la suite…'), () => send('import-more')) : null,
+    s === 'importing' ? ce('div', { style: Object.assign({}, small, { color: 'var(--s-fg3)' }) }, T('Importation…')) : null);
+}
+
+// The welcome, the steps and the end cross-fade: the screen left stays,
+// fading out, under the one coming.
+const screenOf = s => s === 0 ? 'welcome' : s === N + 1 ? 'done' : 'step';
+const FADE_MS = 450;
+let tour = { step: 0, run: 0, leaving: null, leavingRun: 0 };
+let leaveTimer = 0;
+function go(s) {
+  const step = Math.max(0, Math.min(N + 1, s));
+  const leaving = screenOf(step) !== screenOf(tour.step) ? tour.step : tour.leaving;
+  const leavingRun = leaving === tour.step ? tour.run : tour.leavingRun;
+  tour = { step, run: tour.run + 1, leaving, leavingRun };
+  if (leaving !== null) {
+    clearTimeout(leaveTimer);
+    leaveTimer = setTimeout(() => { tour.leaving = null; schedule(); }, FADE_MS);
+  }
+  schedule();
+}
+
+function Tour() {
+  const [size, setSize] = useState({ w: innerWidth, h: innerHeight });
+  useEffect(() => {
+    const onResize = () => setSize({ w: innerWidth, h: innerHeight });
+    addEventListener('resize', onResize);
+    return () => removeEventListener('resize', onResize);
+  }, []);
+  // The window is the prototype's 1080 × 700; in full screen it scales up.
+  const framed = size.w <= 1120 && size.h <= 740;
+  const sc = Math.max(0.2, Math.min(size.w / 1080, size.h / 700, 4));
+  const fading = tour.leaving !== null && screenOf(tour.leaving) !== screenOf(tour.step);
+  // Keyed by screen, so the one left keeps its nodes (and where its
+  // animations were) while it fades out.
+  const layer = (st, run, animation, inert) => ce('div', { key: 'screen-' + screenOf(st), style: { position: 'absolute', inset: 0, pointerEvents: inert ? 'none' : '', animation } }, screen(st, run));
+  return ce('div', { style: { position: 'fixed', inset: 0, display: 'grid', placeItems: 'center', background: 'var(--bg)' } },
+    ce('div', { style: { width: 1080 * sc, height: 700 * sc, position: 'relative' } },
+      ce('div', { style: { position: 'absolute', left: 0, top: 0, width: 1080, height: 700, transform: `scale(${sc})`, transformOrigin: '0 0', overflow: 'hidden', background: 'var(--bg-grad)' } },
+        fading ? layer(tour.leaving, tour.leavingRun, `ob-out ${FADE_MS}ms ease both`, true) : null,
+        layer(tour.step, tour.run, fading ? `ob-in ${FADE_MS}ms ease 100ms both` : 'none', false),
+        framed ? ce(Lights, { key: 'lights' }) : null)));
+}
+
+// Screen `s`: the welcome (0), a step (1 to N) or the end (N + 1), drawn for
+// visit `run` (its animations restart with it).
+function screen(s, run) {
+  const D = s >= 1 && s <= N ? DEMOS[s - 1] : null;
+  const text = D ? STEPS[s - 1] : null;
+
+  const welcome = ce('div', { key: 'welcome', style: { position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center' } },
+    ce('div', { style: { width: 168, height: 181, marginBottom: 48 } }, ce(TraceLogo, { key: 'l' + run })),
+    ce('div', { style: { fontSize: 44, fontWeight: 700, letterSpacing: '-0.025em', animation: UP(900, 1900) } }, T('Bienvenue dans Bro')),
+    ce('div', { style: { marginTop: 14, fontSize: 17, color: 'var(--s-fg2)', animation: UP(900, 2100) } }, T('Une minute pour découvrir l’essentiel.')),
+    ce('div', { className: 'primary', role: 'button', onClick: () => go(1), style: { marginTop: 40, height: 48, padding: '0 28px', borderRadius: 999, fontSize: 15, fontWeight: 600, display: 'flex', alignItems: 'center', gap: 10, boxShadow: '0 10px 30px rgba(0,87,255,0.45)', animation: UP(900, 2350) } },
+      ce('span', null, T('Commencer')), ARROW(14)));
+
+  const step = D && ce('div', { key: 'step' },
+    ce('div', { className: 'skip', role: 'button', onClick: () => go(N + 1), style: { position: 'absolute', top: 16, right: 22, zIndex: 5, height: 30, padding: '0 12px', borderRadius: 999, display: 'flex', alignItems: 'center', fontSize: 13, fontWeight: 500 } }, T('Passer la visite')),
+    ce('div', { style: { position: 'absolute', left: 64, right: 56, top: 80, bottom: 104, display: 'grid', gridTemplateColumns: '340px minmax(0,1fr)', gap: 56, alignItems: 'center' } },
+      ce('div', { style: { display: 'flex', flexDirection: 'column', gap: 18 } },
+        ce('div', { key: 'text' + s, style: { display: 'flex', flexDirection: 'column', gap: 18, animation: UP(600) } },
+          ce('div', { style: { fontSize: 12, fontWeight: 600, letterSpacing: '0.28em', textTransform: 'uppercase', color: 'var(--s-acc)' } }, T(text[0])),
+          ce('div', { style: { fontSize: 36, lineHeight: 1.12, fontWeight: 700, letterSpacing: '-0.025em', textWrap: 'pretty' } }, T(text[1])),
+          ce('div', { style: { fontSize: 16, lineHeight: 1.6, color: 'var(--s-fg2)', textWrap: 'pretty' } }, T(text[2])),
+          s === 3 ? ce('div', { style: { display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, color: 'var(--s-fg3)' } },
+            ce('span', null, T('Aussi depuis la recherche')), KEY('⌘ T'), ce('span', null, T('puis')), KEY('⏎')) : null)),
+      ce('div', { style: { position: 'relative', height: 400, display: 'grid', placeItems: 'center' } },
+        ce('div', { style: { position: 'absolute', inset: -40, borderRadius: '50%', background: 'radial-gradient(closest-side, var(--s-glow), transparent)', pointerEvents: 'none' } }),
+        ce('div', { style: { position: 'relative', width: '100%', maxWidth: 560 } }, ce(D, { key: 'd' + s + '-' + run })))),
+    ce('div', { style: { position: 'absolute', left: 64, right: 56, bottom: 40, height: 44, display: 'flex', alignItems: 'center', gap: 16 } },
+      ce('div', { style: { display: 'flex', alignItems: 'center', gap: 6 } },
+        DEMOS.map((_, k) => ce('div', { key: k, onClick: () => go(k + 1), style: { padding: '8px 0', cursor: 'pointer' } },
+          ce('div', { style: { width: k + 1 === s ? 28 : 12, height: 4, borderRadius: 2, background: k + 1 === s ? 'var(--s-ink)' : k + 1 < s ? 'rgba(var(--s-ln),0.5)' : 'rgba(var(--s-ln),0.18)', transition: 'width 300ms cubic-bezier(.2,0,0,1), background 300ms' } })))),
+      ce('div', { style: { fontSize: 13, color: 'var(--s-fg3)', fontVariantNumeric: 'tabular-nums' } }, `${s} / ${N}`),
+      ce('div', { style: { flex: 1 } }),
+      button('ghost', { height: 44, padding: '0 20px', borderRadius: 999, display: 'flex', alignItems: 'center', fontSize: 14, fontWeight: 600 }, T('Retour'), () => go(s - 1)),
+      ce('div', { className: 'primary', role: 'button', onClick: () => go(s + 1), style: { height: 44, padding: '0 24px', borderRadius: 999, fontSize: 14, fontWeight: 600, display: 'flex', alignItems: 'center', gap: 8, boxShadow: '0 8px 24px rgba(0,87,255,0.35)' } },
+        ce('span', null, T(s === N ? 'Terminer' : 'Continuer')), ARROW(13))));
+
+  const done = ce('div', { key: 'done', style: { position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center' } },
+    ce('div', { style: { width: 112, height: 121, marginBottom: 40, animation: 'ob-pop 700ms cubic-bezier(.34,1.56,.64,1) both, ob-float 5s ease-in-out 700ms infinite' } },
+      ce('img', { src: '{{GLYPH}}', alt: '', style: { width: '100%', height: '100%', display: 'block', filter: 'drop-shadow(0 20px 40px rgba(91,124,255,0.45))' } })),
+    ce('div', { style: { fontSize: 44, fontWeight: 700, letterSpacing: '-0.025em', animation: UP(800, 200) } }, T('C’est parti')),
+    ce('div', { style: { marginTop: 14, fontSize: 17, color: 'var(--s-fg2)', animation: UP(800, 350) } }, T('Bro est prêt. Bonne navigation.')),
+    arc.state !== 'off' ? ce(ArcCard, { key: 'arc' }) : null,
+    ce('div', { style: { marginTop: arc.state !== 'off' ? 28 : 40, display: 'flex', alignItems: 'center', gap: 12, animation: UP(800, 500) } },
+      button('ghost', { height: 48, padding: '0 22px', borderRadius: 999, display: 'flex', alignItems: 'center', fontSize: 15, fontWeight: 600, whiteSpace: 'nowrap', flex: 'none' }, T('Revoir la visite'), () => go(0)),
+      button('primary', { height: 48, padding: '0 28px', borderRadius: 999, display: 'flex', alignItems: 'center', fontSize: 15, fontWeight: 600, boxShadow: '0 10px 30px rgba(0,87,255,0.45)', whiteSpace: 'nowrap', flex: 'none' }, T('Ouvrir Bro'), () => send('close'))));
+
+  return s === 0 ? welcome : s === N + 1 ? done : step;
+}
+
+// ---- "Quoi de neuf" (news.js) --------------------------------------------------
+
+{{JS:news.js}}
+
+addEventListener('keydown', e => {
+  if (FLAGS.includes('news')) return newsKey(e);
+  // At the end, Enter is "Ouvrir Bro".
+  if (e.key === 'Enter' && tour.step === N + 1) send('close');
+  else if (e.key === 'ArrowRight' || e.key === 'Enter') go(tour.step + 1);
+  if (e.key === 'ArrowLeft') go(tour.step - 1);
+});
+rootView = FLAGS.includes('news') ? News : Tour;
+renderRoot();
+</script>
+</body>
+</html>

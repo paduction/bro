@@ -1,0 +1,32 @@
+# iCloud sync with Bro for iPhone (docs/SYNC.md): BroSync's static library,
+# built from the Swift package the iPhone app uses too
+# (ios/Packages/BroKit). The service (bro_sync_service.*) is compiled with
+# the sidebar (//bro/browser/ui:sidebar), which starts it.
+
+import("//build/config/mac/mac_sdk.gni")
+
+action("library_build") {
+  script = "build_brosync.py"
+  outputs = [ "$target_gen_dir/libBroSyncC.a" ]
+  depfile = "$target_gen_dir/libBroSyncC.a.d"
+  args = [
+    rebase_path(outputs[0], root_build_dir),
+    rebase_path(depfile, root_build_dir),
+  ]
+}
+
+config("library_link") {
+  libs = [ "$target_gen_dir/libBroSyncC.a" ]
+  # The Swift libraries: the system's (the SDK's stubs), and Xcode's
+  # compatibility ones, copied next to libBroSyncC.a.
+  lib_dirs = [
+    target_gen_dir,
+    "$mac_sdk_path/usr/lib/swift",
+  ]
+  frameworks = [ "CloudKit.framework" ]
+}
+
+group("library") {
+  public_deps = [ ":library_build" ]
+  public_configs = [ ":library_link" ]
+}

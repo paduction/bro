@@ -1,0 +1,26 @@
+# Compiles filter lists on the user's Mac, in C++ what scripts/adblock-lists.sh
+# does when Bro is built (see filter_compiler.h).
+source_set("compiler") {
+  sources = [
+    "cosmetic_compiler.cc",
+    "cosmetic_compiler.h",
+    "filter_compiler.cc",
+    "filter_compiler.h",
+    "list_text.cc",
+    "list_text.h",
+  ]
+  public_deps = [
+    "//base",
+    "//third_party/abseil-cpp:absl",
+  ]
+  deps = [
+    "//bro/adblock:cosmetic_rules",
+    "//components/subresource_filter/core/common",
+    "//components/subresource_filter/tools/rule_parser",
+    "//components/subresource_filter/tools/ruleset_converter:support",
+    "//components/url_pattern_index/proto:url_pattern_index",
+    "//third_party/flatbuffers",
+    "//third_party/icu",
+    "//third_party/protobuf:protobuf_lite",
+  ]
+}

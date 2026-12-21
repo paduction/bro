@@ -1,0 +1,152 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Bro <contact@browith.me>
+Date: Sun, 25 Oct 2026 17:31:52 +0100
+Subject: [PATCH] =?UTF-8?q?Spaces=20:=20m=C3=A9morisation=20dans=20la=20se?=
+ =?UTF-8?q?ssion=20et=20les=20pr=C3=A9f=C3=A9rences?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Le Space de chaque onglet est écrit dans les données de session (y compris
+lors des réécritures complètes du fichier) et rendu à la restauration et à
+la réouverture d'un onglet fermé. La liste des Spaces vit dans la
+préférence de profil bro.spaces.
+
+diff --git a/chrome/browser/prefs/BUILD.gn b/chrome/browser/prefs/BUILD.gn
+index fd4a1c2e2008c..0d8b1e22febe8 100644
+--- a/chrome/browser/prefs/BUILD.gn
++++ b/chrome/browser/prefs/BUILD.gn
+@@ -57,6 +57,7 @@ source_set("impl") {
+   ]
+ 
+   deps = [
++    "//bro/browser/spaces:prefs",
+     ":prefs",
+     ":util",
+     "//chrome/browser:browser_process",
+diff --git a/chrome/browser/prefs/browser_prefs.cc b/chrome/browser/prefs/browser_prefs.cc
+index 4d70dcc51931d..a2a8d4a7a3649 100644
+--- a/chrome/browser/prefs/browser_prefs.cc
++++ b/chrome/browser/prefs/browser_prefs.cc
+@@ -4,6 +4,8 @@
+ 
+ #include "chrome/browser/prefs/browser_prefs.h"
+ 
++#include "bro/browser/spaces/spaces_prefs.h"
++
+ #include <array>
+ #include <optional>
+ #include <string>
+@@ -2111,6 +2113,8 @@ void RegisterLocalState(PrefRegistrySimple* registry) {
+ void RegisterProfilePrefs(user_prefs::PrefRegistrySyncable* registry,
+                           const std::string& locale) {
+   TRACE_EVENT0("browser", "chrome::RegisterProfilePrefs");
++  // Bro: Spaces.
++  bro::spaces::RegisterProfilePrefs(registry);
+   // User prefs. Please keep this list alphabetized.
+   AccessibilityLabelsService::RegisterProfilePrefs(registry);
+   registry->RegisterBooleanPref(prefs::kRendererAccessibilityEnabled, true);
+diff --git a/chrome/browser/sessions/BUILD.gn b/chrome/browser/sessions/BUILD.gn
+index 632a2c262b01f..efe0a6a87a25d 100644
+--- a/chrome/browser/sessions/BUILD.gn
++++ b/chrome/browser/sessions/BUILD.gn
+@@ -83,6 +83,7 @@ source_set("impl") {
+   ]
+ 
+   deps = [
++    "//bro/browser/spaces:registry",
+     "//chrome/browser:buildflags",
+     "//chrome/browser/glic",
+     "//chrome/browser/lifetime",
+diff --git a/chrome/browser/sessions/session_service.cc b/chrome/browser/sessions/session_service.cc
+index 79486349538ed..1ef1d052f8e19 100644
+--- a/chrome/browser/sessions/session_service.cc
++++ b/chrome/browser/sessions/session_service.cc
+@@ -4,6 +4,8 @@
+ 
+ #include "chrome/browser/sessions/session_service.h"
+ 
++#include "bro/browser/spaces/tab_space_registry.h"
++
+ #include <stddef.h>
+ 
+ #include <memory>
+@@ -681,6 +683,13 @@ void SessionService::BuildCommandsForTab(
+     command_storage_manager()->AppendRebuildCommand(
+         sessions::CreateSplitTabCommand(session_id, std::move(split)));
+   }
++
++  // Bro: rebuilds drop extra data that is not re-added here.
++  for (const auto& [key, value] : bro::spaces::GetDataForContents(tab)) {
++    command_storage_manager()->AppendRebuildCommand(
++        sessions::CreateAddTabExtraDataCommand(session_id, key.c_str(),
++                                               value));
++  }
+ }
+ 
+ void SessionService::ScheduleResetCommands() {
+diff --git a/chrome/browser/ui/BUILD.gn b/chrome/browser/ui/BUILD.gn
+index 8efc130eb6925..bd06c7866f3df 100644
+--- a/chrome/browser/ui/BUILD.gn
++++ b/chrome/browser/ui/BUILD.gn
+@@ -487,6 +487,7 @@ if (!is_android) {
+     sources = [ "browser_tabrestore.cc" ]
+     public_deps = [ ":browser_tabrestore" ]
+     deps = [
++      "//bro/browser/spaces:registry",
+       ":browser_window_header",
+       ":tab_ui_helper",
+       "//base",
+@@ -547,6 +548,7 @@ if (!is_android) {
+     sources = [ "browser_live_tab_context.cc" ]
+     public_deps = [ ":browser_live_tab_context" ]
+     deps = [
++      "//bro/browser/spaces:registry",
+       ":browser_commands",
+       ":browser_init_state",
+       ":browser_tab_strip",
+diff --git a/chrome/browser/ui/browser_live_tab_context.cc b/chrome/browser/ui/browser_live_tab_context.cc
+index cfca5cf1286a8..c294081884742 100644
+--- a/chrome/browser/ui/browser_live_tab_context.cc
++++ b/chrome/browser/ui/browser_live_tab_context.cc
+@@ -4,6 +4,8 @@
+ 
+ #include "chrome/browser/ui/browser_live_tab_context.h"
+ 
++#include "bro/browser/spaces/tab_space_registry.h"
++
+ #include <algorithm>
+ #include <memory>
+ #include <numeric>
+@@ -206,6 +208,9 @@ std::map<std::string, std::string> BrowserLiveTabContext::GetExtraDataForTab(
+               &browser_.get())) {
+     extra_data.merge(contextual_tasks_controller->GetTabRestoreData(tab));
+   }
++  // Bro: a reopened tab gets back its Space and pinned entry.
++  extra_data.merge(bro::spaces::GetDataForContents(
++      tab_strip_model_->GetWebContentsAt(index)));
+ 
+   return extra_data;
+ }
+diff --git a/chrome/browser/ui/browser_tabrestore.cc b/chrome/browser/ui/browser_tabrestore.cc
+index f2a9542aea8d3..22c001938d40a 100644
+--- a/chrome/browser/ui/browser_tabrestore.cc
++++ b/chrome/browser/ui/browser_tabrestore.cc
+@@ -4,6 +4,8 @@
+ 
+ #include "chrome/browser/ui/browser_tabrestore.h"
+ 
++#include "bro/browser/spaces/tab_space_registry.h"
++
+ #include <map>
+ #include <memory>
+ #include <utility>
+@@ -88,6 +90,8 @@ std::unique_ptr<WebContents> CreateRestoredTab(
+       web_contents.get(), extra_data);
+   send_tab_to_self::SendTabToSelfActivationTracker::RestoreFromExtraData(
+       web_contents.get(), extra_data);
++  // Bro: the restored tab gets back its Space and pinned entry.
++  bro::spaces::RememberRestoredData(web_contents.get(), extra_data);
+ 
+   std::vector<std::unique_ptr<NavigationEntry>> entries =
+       ContentSerializedNavigationBuilder::ToNavigationEntries(

@@ -1,0 +1,13 @@
+# The Boosts (a site's look changed by the user): how they are kept and the
+# style sheet they make. Pure, for the unit tests; the rest is in
+# //bro/browser/ui (site_boost.h, boost_panel.h) and //bro/renderer/boosts.
+source_set("rules") {
+  sources = [
+    "boost_css.cc",
+    "boost_css.h",
+    "boost_rules.cc",
+    "boost_rules.h",
+  ]
+  public_deps = [ "//base" ]
+  deps = [ "//url" ]
+}

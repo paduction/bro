@@ -1,0 +1,27 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Bro <contact@browith.me>
+Date: Sun, 25 Oct 2026 15:49:06 +0100
+Subject: [PATCH] =?UTF-8?q?Google=20:=20DuckDuckGo=20comme=20moteur=20de?=
+ =?UTF-8?q?=20recherche=20par=20d=C3=A9faut?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Évite le préchargement de www.google.com (warmup, NTP Google) au démarrage.
+Repli sur le premier moteur de la liste du pays si DuckDuckGo n'y est pas.
+
+diff --git a/components/search_engines/template_url_prepopulate_data.cc b/components/search_engines/template_url_prepopulate_data.cc
+index a59731efaa3cd..fd48d5897d742 100644
+--- a/components/search_engines/template_url_prepopulate_data.cc
++++ b/components/search_engines/template_url_prepopulate_data.cc
+@@ -354,8 +354,9 @@ std::unique_ptr<TemplateURLData> GetPrepopulatedFallbackSearch(
+     PrefService& prefs,
+     const std::vector<raw_ptr<const PrepopulatedEngine>>&
+         regional_prepopulated_engines) {
++  // Bro: DuckDuckGo instead of Google; it is listed in almost every country.
+   return FindPrepopulatedEngineInternal(prefs, regional_prepopulated_engines,
+-                                        google.id,
++                                        duckduckgo.id,
+                                         /*use_first_as_fallback=*/true);
+ }
+ 

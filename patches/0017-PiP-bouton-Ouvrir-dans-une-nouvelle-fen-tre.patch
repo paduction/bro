@@ -1,0 +1,138 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Bro <contact@browith.me>
+Date: Sun, 25 Oct 2026 20:09:08 +0100
+Subject: [PATCH] =?UTF-8?q?PiP=20:=20bouton=20=C2=AB=20Ouvrir=20dans=20une?=
+ =?UTF-8?q?=20nouvelle=20fen=C3=AAtre=20=C2=BB?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Dans les fenêtres Bro, la fenêtre Picture-in-Picture d'une vidéo a un
+bouton de plus, à gauche de « Réduire » : la page de la vidéo part dans
+une nouvelle fenêtre native, sur l'écran du PiP (//bro/browser/ui:pip_hook).
+
+diff --git a/chrome/browser/ui/views/overlay/BUILD.gn b/chrome/browser/ui/views/overlay/BUILD.gn
+index 0827decae32e4..577debb33402f 100644
+--- a/chrome/browser/ui/views/overlay/BUILD.gn
++++ b/chrome/browser/ui/views/overlay/BUILD.gn
+@@ -74,6 +74,8 @@ source_set("impl") {
+ 
+   deps = [
+     ":overlay",
++    "//bro/browser/ui:pip_hook",
++    "//chrome/app/vector_icons",
+     "//chrome/browser:shell_integration",
+     "//chrome/browser/media",
+     "//chrome/browser/ui:browser_init_state",
+diff --git a/chrome/browser/ui/views/overlay/video_overlay_window_views.cc b/chrome/browser/ui/views/overlay/video_overlay_window_views.cc
+index a20b96209b1a4..fa4eaf30ad398 100644
+--- a/chrome/browser/ui/views/overlay/video_overlay_window_views.cc
++++ b/chrome/browser/ui/views/overlay/video_overlay_window_views.cc
+@@ -4,6 +4,9 @@
+ 
+ #include "chrome/browser/ui/views/overlay/video_overlay_window_views.h"
+ 
++#include "bro/browser/ui/pip_hook.h"
++#include "chrome/app/vector_icons/vector_icons.h"
++
+ #include <memory>
+ #include <string>
+ 
+@@ -1017,6 +1020,10 @@ bool VideoOverlayWindowViews::ControlsHitTestContainsPoint(
+       GetSkipAdControlsBounds().Contains(point) ||
+       GetCloseControlsBounds().Contains(point) ||
+       GetMinimizeControlsBounds().Contains(point) ||
++      (bro_new_window_button_ &&
++       bro_new_window_button_->GetMirroredBounds().Contains(point)) ||
++      (bro_fullscreen_button_ &&
++       bro_fullscreen_button_->GetMirroredBounds().Contains(point)) ||
+       GetPlayPauseControlsBounds().Contains(point) ||
+       GetReplay10SecondsButtonBounds().Contains(point) ||
+       GetForward10SecondsButtonBounds().Contains(point) ||
+@@ -1358,6 +1365,36 @@ void VideoOverlayWindowViews::SetUpViews() {
+       controls_container_view_->AddChildView(std::move(minimize_button));
+   back_to_tab_button_ =
+       controls_container_view_->AddChildView(std::move(back_to_tab_button));
++  if (bro::HasPipNewWindowHandler()) {
++    bro_new_window_button_ = controls_container_view_->AddChildView(
++        std::make_unique<SimpleOverlayWindowImageButton>(
++            base::BindRepeating(
++                [](VideoOverlayWindowViews* overlay) {
++                  if (overlay->GetController()) {
++                    bro::OpenPipVideoInNewWindow(
++                        overlay->GetController()->GetWebContents(),
++                        overlay->GetBounds(), /*fullscreen=*/false);
++                  }
++                },
++                base::Unretained(this)),
++            kNewWindowIcon, u"Ouvrir dans une nouvelle fenêtre"));
++    bro_new_window_button_->SetSize(gfx::Size(24, 24));
++    // The page in full screen on the screen of the PiP window (drag it
++    // there first).
++    bro_fullscreen_button_ = controls_container_view_->AddChildView(
++        std::make_unique<SimpleOverlayWindowImageButton>(
++            base::BindRepeating(
++                [](VideoOverlayWindowViews* overlay) {
++                  if (overlay->GetController()) {
++                    bro::OpenPipVideoInNewWindow(
++                        overlay->GetController()->GetWebContents(),
++                        overlay->GetBounds(), /*fullscreen=*/true);
++                  }
++                },
++                base::Unretained(this)),
++            kFullscreenIcon, u"Plein écran sur cet écran"));
++    bro_fullscreen_button_->SetSize(gfx::Size(24, 24));
++  }
+   close_controls_view_ =
+       controls_container_view_->AddChildView(std::move(close_controls_view));
+ 
+@@ -1540,11 +1577,14 @@ void VideoOverlayWindowViews::OnUpdateControlsBounds() {
+       {bounds.width(), bounds.height() - (2 * top_controls_bounds.height())});
+ 
+   // TODO(crbug.com/433972713): Set to default behavior once fix is confirmed.
++  // Bro's buttons (2 × 28 px) stand left of the minimize button.
++  const int origin_right_margin =
++      kOriginRightMargin + (bro_new_window_button_ ? 56 : 0);
+   if (base::FeatureList::IsEnabled(
+           media::kVideoPipDisplaySmoothnessOptimization)) {
+     title_view_->SetBoundsRect(
+         {top_controls_bounds.x(), top_controls_bounds.y(),
+-         top_controls_bounds.width() - kOriginRightMargin,
++         top_controls_bounds.width() - origin_right_margin,
+          kFaviconTopMargin + kFaviconSize.height()});
+   } else {
+     title_view_->SetSize(bounds.size());
+@@ -1570,11 +1610,18 @@ void VideoOverlayWindowViews::OnUpdateControlsBounds() {
+                              kOriginTopMargin);
+   origin_->SetPosition(origin_position);
+   origin_->SetSize(
+-      {top_controls_bounds.width() - origin_position.x() - kOriginRightMargin,
++      {top_controls_bounds.width() - origin_position.x() - origin_right_margin,
+        kOriginHeight});
+ 
+   minimize_button_->SetPosition(GetBounds().size());
+   back_to_tab_button_->SetPosition(GetBounds().size());
++  if (bro_new_window_button_) {
++    // Left of the minimize button (24 px buttons, 52 px from the right).
++    bro_new_window_button_->SetPosition(
++        gfx::Point(GetBounds().width() - 24 - 76, 5));
++    bro_fullscreen_button_->SetPosition(
++        gfx::Point(GetBounds().width() - 24 - 104, 5));
++  }
+ 
+   const bool showing_vc_controls = show_toggle_camera_button_ ||
+                                    show_toggle_microphone_button_ ||
+diff --git a/chrome/browser/ui/views/overlay/video_overlay_window_views.h b/chrome/browser/ui/views/overlay/video_overlay_window_views.h
+index 222a5167b5e71..c0f1b1a5c2a99 100644
+--- a/chrome/browser/ui/views/overlay/video_overlay_window_views.h
++++ b/chrome/browser/ui/views/overlay/video_overlay_window_views.h
+@@ -482,6 +482,9 @@ class VideoOverlayWindowViews : public content::VideoOverlayWindow,
+   raw_ptr<CloseImageButton> close_controls_view_ = nullptr;
+   raw_ptr<OverlayWindowMinimizeButton> minimize_button_ = nullptr;
+   raw_ptr<OverlayWindowBackToTabButton> back_to_tab_button_ = nullptr;
++  // Bro: opens the video's page in a new window, on the PiP's screen.
++  raw_ptr<SimpleOverlayWindowImageButton> bro_new_window_button_ = nullptr;
++  raw_ptr<SimpleOverlayWindowImageButton> bro_fullscreen_button_ = nullptr;
+   raw_ptr<BackToTabLabelButton> back_to_tab_label_button_ = nullptr;
+   raw_ptr<SimpleOverlayWindowImageButton> previous_track_controls_view_ =
+       nullptr;

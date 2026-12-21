@@ -1,0 +1,46 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Bro <contact@browith.me>
+Date: Sun, 25 Oct 2026 17:10:02 +0100
+Subject: [PATCH] Style : couleurs du design system Bro
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Point d'accroche du mixeur de couleurs Bro (//bro/browser/ui/color), placé
+après ceux de Chromium et avant les thèmes personnalisés.
+
+diff --git a/chrome/browser/ui/color/BUILD.gn b/chrome/browser/ui/color/BUILD.gn
+index b1ded4077a15b..79c241f3438d3 100644
+--- a/chrome/browser/ui/color/BUILD.gn
++++ b/chrome/browser/ui/color/BUILD.gn
+@@ -49,6 +49,7 @@ source_set("mixers") {
+   ]
+ 
+   deps = [
++    "//bro/browser/ui/color:mixer",
+     ":color_headers",
+     "//build:branding_buildflags",
+     "//chrome/app/theme:theme_resources",
+diff --git a/chrome/browser/ui/color/chrome_color_mixers.cc b/chrome/browser/ui/color/chrome_color_mixers.cc
+index 721cb586c20bd..acebabd4b9d6c 100644
+--- a/chrome/browser/ui/color/chrome_color_mixers.cc
++++ b/chrome/browser/ui/color/chrome_color_mixers.cc
+@@ -4,6 +4,8 @@
+ 
+ #include "chrome/browser/ui/color/chrome_color_mixers.h"
+ 
++#include "bro/browser/ui/color/bro_color_mixer.h"
++
+ #include <memory>
+ #include <string_view>
+ 
+@@ -66,6 +68,9 @@ void AddChromeColorMixers(ui::ColorProvider* provider,
+   // Must be the last one in order to override other mixer colors.
+   AddNativeChromeColorMixer(provider, key);
+ 
++  // Bro: design system colors, still overridable by custom themes below.
++  bro::AddBroColorMixer(provider, key);
++
+   if (key.custom_theme) {
+     key.custom_theme->AddColorMixers(provider, key);
+   }

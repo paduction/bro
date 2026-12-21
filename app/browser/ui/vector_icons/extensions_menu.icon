@@ -1,0 +1,8 @@
+// The extensions row's last button (Chromium's extensions menu): the
+// mockup's "···", the row's grid toggle being elsewhere.
+CANVAS_DIMENSIONS, 16,
+CIRCLE, 3.5f, 8, 1.1f,
+NEW_PATH,
+CIRCLE, 8, 8, 1.1f,
+NEW_PATH,
+CIRCLE, 12.5f, 8, 1.1f

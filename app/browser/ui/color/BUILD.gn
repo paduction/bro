@@ -1,0 +1,12 @@
+# Bro's color overrides, plugged into Chromium's color pipeline.
+source_set("mixer") {
+  sources = [
+    "bro_color_mixer.cc",
+    "bro_color_mixer.h",
+  ]
+  deps = [
+    "//bro/browser/ui:design_tokens",
+    "//chrome/browser/ui/color:color_headers",
+    "//ui/color",
+  ]
+}

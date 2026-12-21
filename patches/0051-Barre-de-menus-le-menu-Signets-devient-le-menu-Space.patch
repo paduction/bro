@@ -1,0 +1,77 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Bro <contact@browith.me>
+Date: Wed, 4 Nov 2026 12:21:16 +0100
+Subject: [PATCH] =?UTF-8?q?Barre=20de=20menus=20:=20le=20menu=20Signets=20?=
+ =?UTF-8?q?devient=20le=20menu=20Spaces=20de=20Bro=20(favoris,=20=C3=A9pin?=
+ =?UTF-8?q?gl=C3=A9s=20de=20chaque=20Space)=20;=20=E2=8C=98D=20=C3=A9pingl?=
+ =?UTF-8?q?e=20l'onglet?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
+diff --git a/chrome/browser/ui/browser_command_controller.cc b/chrome/browser/ui/browser_command_controller.cc
+index 350a1c8f1fd98..abee567eacee0 100644
+--- a/chrome/browser/ui/browser_command_controller.cc
++++ b/chrome/browser/ui/browser_command_controller.cc
+@@ -671,7 +671,9 @@ bool BrowserCommandController::ExecuteCommandWithDispositionAndContext(
+   }
+   // Bro: its sidebar hides itself (instead of Chromium's collapse), and the
+   // hidden one comes in for the address field (which Chromium then focuses).
+-  if ((id == IDC_TOGGLE_VERTICAL_TABS_COLLAPSE || id == IDC_FOCUS_LOCATION) &&
++  // ⌘D: Bro pins the tab (no bookmarks in Bro).
++  if ((id == IDC_TOGGLE_VERTICAL_TABS_COLLAPSE || id == IDC_FOCUS_LOCATION ||
++       id == IDC_BOOKMARK_THIS_TAB) &&
+       bro::RunCommand(browser_, id)) {
+     return true;
+   }
+diff --git a/chrome/browser/ui/cocoa/BUILD.gn b/chrome/browser/ui/cocoa/BUILD.gn
+index b93225cb87163..fd01aef7c8e84 100644
+--- a/chrome/browser/ui/cocoa/BUILD.gn
++++ b/chrome/browser/ui/cocoa/BUILD.gn
+@@ -118,6 +118,7 @@ source_set("cocoa") {
+   public_deps = [ "//chrome/browser/ui:browser_live_tab_context" ]
+ 
+   deps = [
++    "//bro/browser/ui:spaces_menu_hook",
+     "//bro/browser/ui:strings",
+     "//chrome/app:command_ids",
+     "//chrome/app/theme:chrome_unscaled_resources_grit",
+diff --git a/chrome/browser/ui/cocoa/bookmarks/bookmark_menu_bridge.mm b/chrome/browser/ui/cocoa/bookmarks/bookmark_menu_bridge.mm
+index 2a45d7a1c10d4..02d3412560373 100644
+--- a/chrome/browser/ui/cocoa/bookmarks/bookmark_menu_bridge.mm
++++ b/chrome/browser/ui/cocoa/bookmarks/bookmark_menu_bridge.mm
+@@ -5,6 +5,7 @@
+ #include "chrome/browser/ui/cocoa/bookmarks/bookmark_menu_bridge.h"
+ 
+ #include "base/strings/sys_string_conversions.h"
++#include "bro/browser/ui/spaces_menu_hook.h"
+ #include "chrome/app/chrome_command_ids.h"
+ #import "chrome/browser/app_controller_mac.h"
+ #include "chrome/browser/bookmarks/bookmark_merged_surface_service.h"
+@@ -93,6 +94,10 @@ void ClearDelegatesFromSubmenu(NSMenu* menu) {
+ 
+ void BookmarkMenuBridge::UpdateRootMenuIfInvalid() {
+   CHECK(menu_root_);
++  // Bro: its Spaces menu (favorites, pinned sites), rebuilt each opening.
++  if (bro::MaybeFillSpacesMenu(menu_root_)) {
++    return;
++  }
+   if (!IsMenuValid()) {
+     BuildRootMenu(/*recurse=*/false);
+   }
+diff --git a/chrome/browser/ui/cocoa/main_menu_builder.mm b/chrome/browser/ui/cocoa/main_menu_builder.mm
+index 4216583c1ae30..58cea6ccca73c 100644
+--- a/chrome/browser/ui/cocoa/main_menu_builder.mm
++++ b/chrome/browser/ui/cocoa/main_menu_builder.mm
+@@ -474,6 +474,9 @@
+           })
+           .Build();
+   // clang-format on
++  // Bro: its Spaces menu, filled by Bro (spaces_menu_hook.h).
++  item.title = item.submenu.title =
++      base::SysUTF16ToNSString(bro::Tr(u"Spaces"));
+   return item;
+ }
+ 

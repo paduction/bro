@@ -1,0 +1,9 @@
+// The mockup's sidebar button (BroWindow: IC.sidebar, 1.4 px round stroke):
+// a window with its sidebar on the left.
+CANVAS_DIMENSIONS, 16,
+STROKE, 1.4f,
+ROUND_RECT, 2, 3, 12, 10, 2.5f,
+NEW_PATH,
+STROKE, 1.4f,
+MOVE_TO, 6.5f, 3,
+V_LINE_TO, 13

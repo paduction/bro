@@ -1,0 +1,51 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Bro <contact@browith.me>
+Date: Sun, 25 Oct 2026 19:11:34 +0100
+Subject: [PATCH] Barre de commande : Cmd+T l'ouvre
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Dans une fenêtre Bro, la commande Nouvel onglet (Cmd+T, menu Fichier)
+ouvre la barre de commande, qui ouvre elle-même les onglets.
+
+diff --git a/chrome/browser/ui/BUILD.gn b/chrome/browser/ui/BUILD.gn
+index da08d7442c368..0508ab2d3cfa7 100644
+--- a/chrome/browser/ui/BUILD.gn
++++ b/chrome/browser/ui/BUILD.gn
+@@ -676,7 +676,10 @@ if (!is_android) {
+ 
+   source_set("browser_command_controller_impl") {
+     sources = [ "browser_command_controller.cc" ]
+-    public_deps = [ ":browser_command_controller" ]
++    public_deps = [
++      ":browser_command_controller",
++      "//bro/browser/ui:command_bar_hook",
++    ]
+     deps = [
+       ":accelerator_table",
+       ":browser_actions",
+diff --git a/chrome/browser/ui/browser_command_controller.cc b/chrome/browser/ui/browser_command_controller.cc
+index 9c46985bfe366..b6fdcde28989f 100644
+--- a/chrome/browser/ui/browser_command_controller.cc
++++ b/chrome/browser/ui/browser_command_controller.cc
+@@ -4,6 +4,8 @@
+ 
+ #include "chrome/browser/ui/browser_command_controller.h"
+ 
++#include "bro/browser/ui/command_bar_hook.h"
++
+ #include <stddef.h>
+ 
+ #include <algorithm>
+@@ -785,6 +787,10 @@ void BrowserCommandController::HandleCommandWithDisposition(
+       CloseWindow(browser_);
+       break;
+     case IDC_NEW_TAB: {
++      // Bro: Cmd+T opens the command bar, which opens tabs itself.
++      if (bro::ShowCommandBar(browser_)) {
++        break;
++      }
+       NewTab(browser_, NewTabTypes::kNewTabCommand);
+       break;
+     }

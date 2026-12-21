@@ -1,0 +1,7 @@
+# Bro's own code. scripts/fetch.sh symlinks this folder into the Chromium tree as //bro,
+# so it builds with Chromium's toolchain while staying outside the patches.
+# Small patches in patches/ hook these targets into //chrome as features land.
+
+group("bro") {
+  deps = [ "//bro/browser:startup_defaults" ]
+}

@@ -1,0 +1,122 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Bro <contact@browith.me>
+Date: Mon, 26 Oct 2026 00:06:55 +0100
+Subject: [PATCH] Raccourcis : commandes Bro
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Les commandes de Bro (IDC_BRO_*, 34800 à 34819) passent au gestionnaire de
+la fenêtre (//bro/browser/ui:command_bar_hook), sans le registre de
+commandes de Chromium, qui ne connaît que celles qui ont une action.
+Raccourcis Mac : ⌘K barre de commande, ⌥⌘G geler les onglets inactifs,
+⌥⌘S split, ⇧⌘K nettoyer Aujourd'hui, ⌥⌘N nouvelle fenêtre, ⌃⌘1…9 envoyer
+vers l'écran N.
+
+diff --git a/chrome/app/chrome_command_ids.h b/chrome/app/chrome_command_ids.h
+index 0756115e0919c..1b4a6a47e362b 100644
+--- a/chrome/app/chrome_command_ids.h
++++ b/chrome/app/chrome_command_ids.h
+@@ -83,6 +83,21 @@
+ #define IDC_OPEN_IN_PWA_WINDOW          34055
+ #define IDC_MOVE_TAB_TO_NEW_WINDOW      34056
+ #define IDC_NEW_SPLIT_TAB               34057
++
++// Bro's window commands, run by its sidebar (//bro/browser/ui:command_bar_hook).
++#define IDC_BRO_FIRST                   34800
++#define IDC_BRO_COMMAND_BAR             34800
++#define IDC_BRO_SLEEP_BACKGROUND_TABS   34801
++#define IDC_BRO_TOGGLE_SPLIT            34802
++#define IDC_BRO_CLEAN_TODAY             34803
++#define IDC_BRO_MOVE_TO_NEW_WINDOW      34804
++#define IDC_BRO_NEW_SPACE               34805
++#define IDC_BRO_RESOURCES               34806
++#define IDC_BRO_SEND_TO_SCREEN_1        34811
++#define IDC_BRO_SEND_TO_SCREEN_9        34819
++#define IDC_BRO_FULLSCREEN_ON_SCREEN_1  34821
++#define IDC_BRO_FULLSCREEN_ON_SCREEN_9  34829
++#define IDC_BRO_LAST                    34829
+ #define IDC_TOGGLE_VERTICAL_TABS        34058
+ #define IDC_VERTICAL_TABS_SEND_FEEDBACK 34059
+ #define IDC_TOGGLE_VERTICAL_TABS_EXPAND_ON_HOVER 34060
+diff --git a/chrome/browser/global_keyboard_shortcuts_mac.mm b/chrome/browser/global_keyboard_shortcuts_mac.mm
+index 4e41528d09564..16ee65e7211c4 100644
+--- a/chrome/browser/global_keyboard_shortcuts_mac.mm
++++ b/chrome/browser/global_keyboard_shortcuts_mac.mm
+@@ -114,6 +114,34 @@ CommandForKeyEventResult ShortcutCommand(int cmd) {
+     std::vector<KeyboardShortcutData> keys({
+     // cmd    shift  cntrl  option vkeycode               command
+     // ---    -----  -----  ------ --------               -------
++      // Bro (see docs/design: "Écrans clés").
++      {true,  false, false, false, kVK_ANSI_K,            IDC_BRO_COMMAND_BAR},
++      {true,  false, false, true,  kVK_ANSI_G,            IDC_BRO_SLEEP_BACKGROUND_TABS},
++      {true,  false, false, true,  kVK_ANSI_S,            IDC_BRO_TOGGLE_SPLIT},
++      {true,  true,  false, false, kVK_ANSI_K,            IDC_BRO_CLEAN_TODAY},
++      {true,  false, false, true,  kVK_ANSI_N,            IDC_BRO_MOVE_TO_NEW_WINDOW},
++      // ⇧⌘N stays the private window.
++      {true,  false, true,  false, kVK_ANSI_N,            IDC_BRO_NEW_SPACE},
++      {true,  false, false, true,  kVK_ANSI_R,            IDC_BRO_RESOURCES},
++      {true,  false, true,  false, kVK_ANSI_1,            IDC_BRO_SEND_TO_SCREEN_1},
++      {true,  false, true,  false, kVK_ANSI_2,            IDC_BRO_SEND_TO_SCREEN_1 + 1},
++      {true,  false, true,  false, kVK_ANSI_3,            IDC_BRO_SEND_TO_SCREEN_1 + 2},
++      {true,  false, true,  false, kVK_ANSI_4,            IDC_BRO_SEND_TO_SCREEN_1 + 3},
++      {true,  false, true,  false, kVK_ANSI_5,            IDC_BRO_SEND_TO_SCREEN_1 + 4},
++      {true,  false, true,  false, kVK_ANSI_6,            IDC_BRO_SEND_TO_SCREEN_1 + 5},
++      {true,  false, true,  false, kVK_ANSI_7,            IDC_BRO_SEND_TO_SCREEN_1 + 6},
++      {true,  false, true,  false, kVK_ANSI_8,            IDC_BRO_SEND_TO_SCREEN_1 + 7},
++      {true,  false, true,  false, kVK_ANSI_9,            IDC_BRO_SEND_TO_SCREEN_9},
++      // ⌃⌥⌘1…9: full screen on screen N.
++      {true,  false, true,  true,  kVK_ANSI_1,            IDC_BRO_FULLSCREEN_ON_SCREEN_1},
++      {true,  false, true,  true,  kVK_ANSI_2,            IDC_BRO_FULLSCREEN_ON_SCREEN_1 + 1},
++      {true,  false, true,  true,  kVK_ANSI_3,            IDC_BRO_FULLSCREEN_ON_SCREEN_1 + 2},
++      {true,  false, true,  true,  kVK_ANSI_4,            IDC_BRO_FULLSCREEN_ON_SCREEN_1 + 3},
++      {true,  false, true,  true,  kVK_ANSI_5,            IDC_BRO_FULLSCREEN_ON_SCREEN_1 + 4},
++      {true,  false, true,  true,  kVK_ANSI_6,            IDC_BRO_FULLSCREEN_ON_SCREEN_1 + 5},
++      {true,  false, true,  true,  kVK_ANSI_7,            IDC_BRO_FULLSCREEN_ON_SCREEN_1 + 6},
++      {true,  false, true,  true,  kVK_ANSI_8,            IDC_BRO_FULLSCREEN_ON_SCREEN_1 + 7},
++      {true,  false, true,  true,  kVK_ANSI_9,            IDC_BRO_FULLSCREEN_ON_SCREEN_1 + 8},
+       {true,  true,  false, false, kVK_ANSI_RightBracket, IDC_SELECT_NEXT_TAB},
+       {true,  true,  false, false, kVK_ANSI_LeftBracket,  IDC_SELECT_PREVIOUS_TAB},
+       {false, false, true,  false, kVK_PageDown,          IDC_SELECT_NEXT_TAB},
+@@ -150,7 +178,8 @@ CommandForKeyEventResult ShortcutCommand(int cmd) {
+       {true,  false, false, true,  kVK_DownArrow,         IDC_FOCUS_NEXT_PANE},
+       {true,  false, false, true,  kVK_UpArrow,           IDC_FOCUS_PREVIOUS_PANE},
+       {true,  true,  false, true,  kVK_ANSI_A,            IDC_FOCUS_INACTIVE_POPUP_FOR_ACCESSIBILITY},
+-      {true,  false, false, true,  kVK_ANSI_R,            IDC_SHOW_READING_MODE_KEYBOARD},
++      // Bro: ⌥⌘R is its resources dashboard (reading mode stays in the
++      // menus).
+     });
+     // clang-format on
+ 
+diff --git a/chrome/browser/ui/browser_command_controller.cc b/chrome/browser/ui/browser_command_controller.cc
+index b6fdcde28989f..204c3a364a83f 100644
+--- a/chrome/browser/ui/browser_command_controller.cc
++++ b/chrome/browser/ui/browser_command_controller.cc
+@@ -650,12 +650,15 @@ void BrowserCommandController::ShowCustomizeChromeSidePanel(
+ ////////////////////////////////////////////////////////////////////////////////
+ // BrowserCommandController, CommandUpdater implementation:
+ 
++// Bro: its own commands (IDC_BRO_*) are always there and go to the window's
++// sidebar, without Chromium's command updater (which only knows commands
++// with an action item).
+ bool BrowserCommandController::SupportsCommand(int id) const {
+-  return command_updater_->SupportsCommand(id);
++  return bro::IsBroCommand(id) || command_updater_->SupportsCommand(id);
+ }
+ 
+ bool BrowserCommandController::IsCommandEnabled(int id) const {
+-  return command_updater_->IsCommandEnabled(id);
++  return bro::IsBroCommand(id) || command_updater_->IsCommandEnabled(id);
+ }
+ 
+ bool BrowserCommandController::ExecuteCommandWithDispositionAndContext(
+@@ -663,6 +666,9 @@ bool BrowserCommandController::ExecuteCommandWithDispositionAndContext(
+     ui::mojom::WindowOpenDisposition disposition,
+     std::optional<actions::ActionInvocationContext> context,
+     base::TimeTicks time_stamp) {
++  if (bro::IsBroCommand(id)) {
++    return bro::RunCommand(browser_, id);
++  }
+   if (!SupportsCommand(id) || !IsCommandEnabled(id)) {
+     return false;
+   }

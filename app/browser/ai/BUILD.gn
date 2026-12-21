@@ -1,0 +1,40 @@
+# Apple's on-device model for Bro (bro/browser/ui/apple_ai.h): bro-ai, a
+# Swift tool in the framework's Helpers (chrome/BUILD.gn,
+# chrome_framework_helpers), signed with them (scripts/package-dmg.sh).
+
+action("bro_ai") {
+  script = "build_swift.py"
+  sources = [ "bro_ai.swift" ]
+  outputs = [ "$root_out_dir/bro-ai" ]
+  args = [
+    "--source",
+    rebase_path("bro_ai.swift", root_build_dir),
+    "--output",
+    rebase_path("$root_out_dir/bro-ai", root_build_dir),
+    "--cpu",
+    current_cpu,
+  ]
+}
+
+# What Bro reads and compares before the model, or without it: pure, for the
+# unit tests (bro/browser/ui:bro_unittests).
+source_set("text") {
+  sources = [
+    "instant_link.cc",
+    "instant_link.h",
+    "link_safety.cc",
+    "link_safety.h",
+    "page_text.cc",
+    "page_text.h",
+    "page_watch.cc",
+    "page_watch.h",
+    "title_cleaner.cc",
+    "title_cleaner.h",
+  ]
+  deps = [
+    "//base",
+    "//base:i18n",
+    "//net",
+    "//url",
+  ]
+}

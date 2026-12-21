@@ -1,0 +1,55 @@
+# The sites that need macOS's engine, for their protected videos and music,
+# and the user's choices (docs/WEBKIT-DRM.md). No interface: tested alone.
+source_set("sites") {
+  sources = [
+    "webkit_choices.cc",
+    "webkit_choices.h",
+    "webkit_offer_rules.cc",
+    "webkit_offer_rules.h",
+    "webkit_sites.cc",
+    "webkit_sites.h",
+  ]
+  public_deps = [ "//base" ]
+  deps = [
+    "//bro/browser/spaces:prefs",
+    "//components/prefs",
+    "//url",
+  ]
+}
+
+source_set("webkit") {
+  sources = [
+    "webkit_hook.cc",
+    "webkit_hook.h",
+    "webkit_media_script.h",
+    "webkit_page.h",
+    "webkit_page.mm",
+  ]
+  public_deps = [
+    ":sites",
+    "//components/zoom",
+  ]
+  deps = [
+    "//base",
+    "//bro/browser/spaces:partitions",
+    "//bro/browser/spaces:prefs",
+    "//bro/browser/ui:strings",
+    "//components/download/public/common:public",
+    "//components/prefs",
+    "//components/tabs:public",
+    "//components/user_prefs",
+    "//content/public/browser",
+    "//net",
+    "//net/traffic_annotation",
+    "//third_party/blink/public/common",
+    "//ui/base",
+    "//ui/gfx",
+    "//ui/gfx/geometry",
+    "//url",
+  ]
+  frameworks = [
+    "AppKit.framework",
+    "QuartzCore.framework",
+    "WebKit.framework",
+  ]
+}

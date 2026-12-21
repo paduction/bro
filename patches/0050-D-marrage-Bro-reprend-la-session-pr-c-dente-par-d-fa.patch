@@ -1,0 +1,28 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Bro <contact@browith.me>
+Date: Wed, 4 Nov 2026 11:20:05 +0100
+Subject: [PATCH] =?UTF-8?q?D=C3=A9marrage=20:=20Bro=20reprend=20la=20sessi?=
+ =?UTF-8?q?on=20pr=C3=A9c=C3=A9dente=20par=20d=C3=A9faut=20(onglets=20et?=
+ =?UTF-8?q?=20Spaces)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
+diff --git a/chrome/browser/prefs/session_startup_pref.cc b/chrome/browser/prefs/session_startup_pref.cc
+index ebf99a645dd0a..68b1c6c1803c7 100644
+--- a/chrome/browser/prefs/session_startup_pref.cc
++++ b/chrome/browser/prefs/session_startup_pref.cc
+@@ -66,7 +66,10 @@ void SessionStartupPref::RegisterProfilePrefs(
+ 
+ // static
+ SessionStartupPref::Type SessionStartupPref::GetDefaultStartupType() {
+-#if BUILDFLAG(IS_CHROMEOS)
++#if BUILDFLAG(IS_MAC)
++  // Bro: back where you left off, its tabs and Spaces (Arc's).
++  return SessionStartupPref::LAST;
++#elif BUILDFLAG(IS_CHROMEOS)
+   return SessionStartupPref::LAST;
+ #else
+ #if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_MAC)

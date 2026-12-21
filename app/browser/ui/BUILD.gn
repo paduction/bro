@@ -1,0 +1,671 @@
+# Bro's sidebar (browser window UI).
+
+import("//testing/test.gni")
+
+# Dependency-free on purpose: Chromium's small layout targets depend on it.
+source_set("sidebar_state") {
+  sources = [
+    "sidebar_state.cc",
+    "sidebar_state.h",
+    "split_grid.cc",
+    "split_grid.h",
+  ]
+  public_deps = [
+    ":design_tokens",
+    "//chrome/browser/devtools",
+    "//chrome/browser/ssl",
+    "//components/security_state/core",
+    "//components/split_tabs",
+    "//components/url_formatter",
+    "//skia",
+    "//ui/base/metadata",
+    "//ui/views",
+  ]
+  deps = [
+    "//base",
+    "//bro/browser/spaces:prefs",
+    "//ui/base",
+    "//ui/gfx",
+  ]
+}
+
+# The invitations' codes, links and file names (invites.h).
+source_set("invite_code") {
+  sources = [
+    "invite_code.cc",
+    "invite_code.h",
+  ]
+  deps = [
+    "//base",
+    "//url",
+  ]
+}
+
+# What an AI assistant is told of a page, and may ask (mcp_page.h): the pure
+# parts, for the unit tests.
+source_set("mcp_page_text") {
+  sources = [
+    "mcp_page_text.cc",
+    "mcp_page_text.h",
+  ]
+  deps = [
+    "//base",
+    "//url",
+  ]
+}
+
+# Lives inside //chrome/browser/ui's dependency cycle, like Chromium's own
+# //chrome/browser/ui/views/tabs/vertical:impl (see allow_circular_includes_from
+# in //chrome/browser/ui/BUILD.gn).
+source_set("sidebar") {
+  sources = [
+    "//bro/browser/sync/bro_sync_c.h",
+    "//bro/browser/sync/bro_sync_service.cc",
+    "//bro/browser/sync/bro_sync_service.h",
+    "//bro/browser/sync/icloud_passwords.cc",
+    "//bro/browser/sync/icloud_passwords.h",
+    "about_window.h",
+    "about_window.mm",
+    "adblock_settings.cc",
+    "adblock_settings.h",
+    "adblock_shield.cc",
+    "adblock_shield.h",
+    "app_icon.h",
+    "app_icon_mac.mm",
+    "appearance.h",
+    "appearance_mac.mm",
+    "ai_mac.h",
+    "ai_mac.mm",
+    "apple_ai.cc",
+    "apple_ai.h",
+    "auto_pip.cc",
+    "auto_pip.h",
+    "boost_panel.cc",
+    "boost_panel.h",
+    "boost_zap_script.h",
+    "bro_menu.cc",
+    "bro_menu.h",
+    "bro_settings.cc",
+    "bro_settings.h",
+    "bro_settings_mac.mm",
+    "capture.cc",
+    "capture.h",
+    "capture_mac.mm",
+    "command_bar.cc",
+    "command_bar.h",
+    "cookie_consent.cc",
+    "cookie_consent.h",
+    "default_browser_card.cc",
+    "default_browser_card.h",
+    "dev_events.h",
+    "dev_events.mm",
+    "dev_snapshot.cc",
+    "dev_snapshot.h",
+    "download_names.cc",
+    "download_names.h",
+    "download_toast.cc",
+    "download_toast.h",
+    "downloads_button.cc",
+    "downloads_button.h",
+    "drag_ghost.cc",
+    "drag_ghost.h",
+    "drop_zone_overlay.cc",
+    "drop_zone_overlay.h",
+    "favorites_grid.cc",
+    "favorites_grid.h",
+    "file_thumbnail.h",
+    "file_thumbnail_mac.mm",
+    "focus_ui.cc",
+    "focus_ui.h",
+    "focus_ui_mac.mm",
+    "forget_site.cc",
+    "forget_site.h",
+    "import_panel.cc",
+    "import_panel.h",
+    "import_service.cc",
+    "import_service.h",
+    "invites.cc",
+    "invites.h",
+    "invites_mac.h",
+    "invites_mac.mm",
+    "layouts.cc",
+    "layouts.h",
+    "library_panel.cc",
+    "library_panel.h",
+    "link_preview.cc",
+    "link_preview.h",
+    "little_bro.cc",
+    "little_bro.h",
+    "little_bro_mac.mm",
+    "lookout.cc",
+    "lookout.h",
+    "side_actions.cc",
+    "side_actions.h",
+    "mcp_control.cc",
+    "mcp_control.h",
+    "mcp_control_mac.mm",
+    "mcp_control_ui.cc",
+    "mcp_control_ui.h",
+    "mcp_page.cc",
+    "mcp_page.h",
+    "mcp_page_script.h",
+    "mcp_server.cc",
+    "mcp_server.h",
+    "mcp_tools.cc",
+    "mcp_tools.h",
+    "memory_watch.cc",
+    "memory_watch.h",
+    "native_messaging_hosts.cc",
+    "native_messaging_hosts.h",
+    "onboarding.cc",
+    "onboarding.h",
+    "onboarding_mac.mm",
+    "page_bar.cc",
+    "page_bar.h",
+    "page_dialogs.cc",
+    "page_dialogs.h",
+    "page_fetcher.cc",
+    "page_fetcher.h",
+    "page_summary.cc",
+    "page_summary.h",
+    "page_watcher.cc",
+    "page_watcher.h",
+    "pip_dock.cc",
+    "pip_dock.h",
+    "prompt_parts.cc",
+    "prompt_parts.h",
+    "reader_mode.cc",
+    "reader_mode.h",
+    "resource_sampler.cc",
+    "resource_sampler.h",
+    "search_shortcut.cc",
+    "search_shortcut.h",
+    "shelf.cc",
+    "shelf.h",
+    "short_titles.cc",
+    "short_titles.h",
+    "shortcut_actions.cc",
+    "shortcut_actions.h",
+    "shortcuts_settings.cc",
+    "shortcuts_settings.h",
+    "shortcuts_settings_mac.mm",
+    "sidebar_header.cc",
+    "sidebar_header.h",
+    "sidebar_hide.cc",
+    "sidebar_hide.h",
+    "sidebar_rows.cc",
+    "sidebar_rows.h",
+    "sidebar_tab_row.cc",
+    "sidebar_tab_row.h",
+    "sidebar_view.cc",
+    "sidebar_view.h",
+    "sidebar_view_mac.mm",
+    "site_boost.cc",
+    "site_boost.h",
+    "site_icon.cc",
+    "site_icon.h",
+    "site_menu.cc",
+    "site_menu.h",
+    "site_menu_mac.mm",
+    "spaces_controller.cc",
+    "spaces_controller.h",
+    "spaces_menu.h",
+    "spaces_menu.mm",
+    "sparkle_updater.h",
+    "sparkle_updater.mm",
+    "split_page_strip.cc",
+    "split_page_strip.h",
+    "tips.cc",
+    "tips.h",
+    "update_checker.cc",
+    "update_checker.h",
+    "update_notice.cc",
+    "update_notice.h",
+    "watch_panel.cc",
+    "watch_panel.h",
+    "webkit_hosts.cc",
+    "webkit_hosts.h",
+    "webkit_offer.cc",
+    "webkit_offer.h",
+    "webkit_pip.cc",
+    "webkit_pip.h",
+  ]
+  public_deps = [
+    ":command_bar_hook",
+    ":default_browser_hook",
+    "//bro/browser/ai:text",
+    ":external_links_hook",
+    ":icons",
+    ":pip_hook",
+    ":popover",
+    ":sidebar_state",
+    ":strings",
+    ":tab_navigation",
+    "//bro/browser/import",
+    "//bro/browser/shortcuts",
+  ]
+  deps = [
+    ":about_update_hook",
+    ":design_tokens",
+    ":invite_code",
+    ":lookout_hook",
+    ":mcp_page_text",
+    ":space_search_hook",
+    ":spaces_menu_hook",
+    "//base",
+    "//base:i18n",
+    "//bro/adblock:resources",
+    "//bro/browser/adblock",
+    "//bro/boosts/mojom",
+    "//bro/browser/adblock:hooks",
+    "//bro/browser/boosts:rules",
+    "//bro/browser/focus",
+    "//bro/browser/privacy:link_cleaner",
+    "//bro/browser/spaces:arc_import",
+    "//bro/browser/spaces:browser_import",
+    "//bro/browser/spaces:partitions",
+    "//bro/browser/spaces:prefs",
+    "//bro/browser/spaces:registry",
+    "//bro/browser/sync:library",
+    "//bro/browser/ui/vector_icons",
+    "//bro/browser/webkit",
+    "//bro/onboarding:page",
+    "//bro/reader:scripts",
+    "//bro/renderer/webkit:refusal_message",
+    "//cc/paint",
+    "//chrome/app:command_ids",
+    "//chrome/app/theme:theme_resources",
+    "//chrome/app/vector_icons",
+    "//chrome/browser:shell_integration",
+    "//chrome/browser/autocomplete",
+    "//chrome/browser/browsing_data:constants",
+    "//chrome/browser/content_settings:content_settings_factory",
+    "//chrome/browser/download",
+    "//chrome/browser/external_protocol",
+    "//chrome/browser/favicon",
+    "//chrome/browser/history",
+
+    # "Importer" (import_service.cc, import_panel.cc).
+    "//chrome/browser/password_manager/factories",
+    "//chrome/browser/notifications",
+    "//chrome/browser/performance_manager",
+    "//chrome/browser/picture_in_picture",
+    "//chrome/browser/profiles:profile",
+    "//chrome/browser/resource_coordinator",
+    "//chrome/browser/resource_coordinator:mojo_bindings",
+    "//chrome/browser/resource_coordinator:utils",
+    "//chrome/browser/search_engines",
+    "//chrome/browser/sessions",
+    "//chrome/browser/task_manager",
+    "//chrome/browser/ui:browser_commands",
+    "//chrome/browser/ui:tab_ui_helper",
+    "//chrome/browser/ui/browser_window",
+    "//chrome/browser/ui/color:color_headers",
+    "//chrome/browser/ui/performance_controls",
+    "//chrome/browser/ui/tabs",
+    "//chrome/browser/ui/tabs:tab_strip",
+    "//chrome/browser/ui/tabs/alert:tab_alert",
+    "//chrome/browser/ui/toolbar",
+    "//chrome/browser/ui/views/frame:browser_view_header",
+    "//chrome/browser/ui/views/toolbar",
+    "//chrome/common",
+    "//components/autofill/content/browser",
+    "//components/autofill/core/browser",
+    "//components/content_settings/core/browser",
+    "//components/content_settings/core/common",
+    "//components/download/content/public",
+    "//components/download/public/common:public",
+    "//components/favicon/core",
+    "//components/favicon_base",
+    "//components/history/core/browser",
+    "//components/input",
+    "//components/keyed_service/core",
+    "//components/omnibox/browser",
+    "//components/password_manager/core/browser:password_form",
+    "//components/password_manager/core/browser:password_string",
+    "//components/password_manager/core/browser/password_store:password_store_interface",
+    "//components/performance_manager",
+    "//components/prefs",
+    "//components/remote_cocoa/app_shim",
+    "//components/search_engines",
+    "//components/sessions",
+    "//components/split_tabs",
+    "//components/tabs:public",
+    "//components/vector_icons",
+    "//components/version_info",
+    "//components/viz/common",
+    "//components/web_modal",
+    "//content/public/browser",
+    "//content/public/common:buildflags",
+    "//extensions/browser",
+    "//mojo/public/cpp/bindings",
+    "//net",
+    "//services/data_decoder/public/cpp",
+    "//services/media_session/public/cpp",
+    "//services/media_session/public/mojom",
+    "//services/network/public/cpp",
+    "//services/network/public/mojom",
+    "//skia",
+    "//third_party/blink/public/common",
+    "//ui/base",
+    "//ui/base/emoji",
+    "//ui/base/ime:text_input_types",
+    "//ui/base/metadata",
+    "//ui/color",
+    "//ui/compositor",
+    "//ui/display",
+    "//ui/events",
+    "//ui/gfx",
+    "//ui/gfx/codec",
+    "//ui/menus",
+    "//ui/message_center/public/cpp",
+    "//ui/native_theme",
+    "//ui/shell_dialogs",
+    "//ui/views",
+    "//ui/views/controls/webview",
+    "//url",
+  ]
+
+  # Little Bro's ⌥⌘N from any app (little_bro_mac.mm).
+  # The library's pictures (file_thumbnail_mac.mm).
+  frameworks = [
+    "Carbon.framework",
+    "QuickLookThumbnailing.framework",
+  ]
+}
+
+# The mockup's icons (dependency-light: the PiP window draws them too).
+source_set("icons") {
+  sources = [
+    "bro_icons.cc",
+    "bro_icons.h",
+  ]
+  deps = [
+    "//base",
+    "//cc/paint",
+    "//skia",
+    "//ui/gfx",
+  ]
+}
+
+# The video Picture-in-Picture window's controls and audio player, placed
+# by Chromium's window (//chrome/browser/ui/views/overlay).
+source_set("pip_controls") {
+  sources = [
+    "ai_spinner.cc",
+    "ai_spinner.h",
+    "pip_controls.cc",
+    "pip_controls.h",
+    "screen_preview.cc",
+    "screen_preview.h",
+  ]
+  public_deps = [
+    ":design_tokens",
+    ":icons",
+    ":popover",
+    ":strings",
+    "//mojo/public/cpp/bindings",
+    "//services/media_session/public/mojom",
+    "//ui/views",
+  ]
+  deps = [
+    "//base",
+    "//cc/paint",
+    "//content/public/browser",
+    "//services/media_session/public/cpp",
+    "//skia",
+    "//ui/base/metadata",
+    "//ui/color",
+    "//ui/compositor",
+    "//ui/display",
+    "//ui/gfx",
+  ]
+}
+
+# Design system tokens.
+source_set("design_tokens") {
+  sources = [
+    "bro_design_tokens.cc",
+    "bro_design_tokens.h",
+  ]
+  public_deps = [ "//skia" ]
+  deps = [ "//base" ]
+}
+
+# Dependency-free: Chromium's browser commands call it.
+source_set("tab_navigation") {
+  sources = [
+    "tab_navigation.cc",
+    "tab_navigation.h",
+  ]
+  deps = [ "//base" ]
+}
+
+# Dependency-free: Chromium's browser command controller calls it.
+# The prototype's popover material, drawn by Bro (menus, cards, toasts).
+source_set("popover") {
+  sources = [
+    "bro_popover.cc",
+    "bro_popover.h",
+    "motion.cc",
+    "motion.h",
+    "motion_mac.mm",
+  ]
+  public_deps = [
+    "//base",
+    "//skia",
+    "//ui/gfx",
+    "//ui/views",
+  ]
+  deps = [
+    "//cc/paint",
+    "//ui/base/metadata",
+    "//ui/color",
+    "//ui/compositor",
+    "//ui/display",
+  ]
+  frameworks = [
+    "AppKit.framework",
+    "QuartzCore.framework",
+  ]
+}
+
+# Bro's interface text in the browser's language (French, or English).
+source_set("strings") {
+  sources = [
+    "bro_strings.cc",
+    "bro_strings.h",
+  ]
+  deps = [
+    "//base",
+    "//base:i18n",
+  ]
+}
+
+# Dependency-light: Chromium's default browser prompt manager calls it.
+source_set("default_browser_hook") {
+  sources = [
+    "default_browser_hook.cc",
+    "default_browser_hook.h",
+  ]
+  deps = [ "//base" ]
+}
+
+# Dependency-light: Chromium's video Picture-in-Picture window calls it.
+source_set("pip_hook") {
+  sources = [
+    "pip_hook.cc",
+    "pip_hook.h",
+  ]
+  public_deps = [
+    "//skia",
+    "//ui/gfx",
+    "//ui/gfx/geometry",
+  ]
+  deps = [ "//base" ]
+}
+
+# Dependency-light: Chromium's browser web contents delegate calls it.
+source_set("lookout_hook") {
+  sources = [
+    "lookout_hook.cc",
+    "lookout_hook.h",
+  ]
+  deps = [
+    "//base",
+    "//content/public/browser",
+    "//ui/base",
+    "//url",
+  ]
+}
+
+# Dependency-light: Chromium's app controller (macOS) calls it.
+source_set("external_links_hook") {
+  sources = [
+    "external_links_hook.cc",
+    "external_links_hook.h",
+  ]
+  deps = [
+    "//base",
+    "//build:buildflag_header_h",
+    "//url",
+  ]
+  if (is_mac) {
+    sources += [ "external_links_hook_mac.mm" ]
+    frameworks = [
+      "AppKit.framework",
+      "CoreServices.framework",
+    ]
+  }
+}
+
+# Dependency-light: Chromium's bookmark menu bridge calls it.
+source_set("spaces_menu_hook") {
+  sources = [
+    "spaces_menu_hook.h",
+    "spaces_menu_hook.mm",
+  ]
+  deps = [ "//base" ]
+  frameworks = [ "AppKit.framework" ]
+}
+
+# Dependency-light: Chromium's About page calls it.
+source_set("about_update_hook") {
+  sources = [
+    "about_update_hook.cc",
+    "about_update_hook.h",
+  ]
+  deps = [ "//base" ]
+}
+
+# Dependency-light: Chromium's navigation throttles call it.
+source_set("space_search_hook") {
+  sources = [
+    "space_search_hook.cc",
+    "space_search_hook.h",
+  ]
+  deps = [
+    "//base",
+    "//bro/browser/webkit",
+    "//content/public/browser",
+    "//ui/base",
+    "//url",
+  ]
+}
+
+source_set("command_bar_hook") {
+  sources = [
+    "command_bar_hook.cc",
+    "command_bar_hook.h",
+  ]
+  deps = [
+    "//base",
+    "//chrome/app:command_ids",
+  ]
+}
+
+# Bro's unit tests: scripts/build.sh <config> bro_unittests, then run
+# out/<platform>-<config>/bro_unittests.
+test("bro_unittests") {
+  sources = [
+    "../../adblock/compiler/cosmetic_compiler_unittest.cc",
+    "../../adblock/compiler/filter_compiler_unittest.cc",
+    "../../adblock/cosmetic_rules_unittest.cc",
+    "../adblock/list_manifest_unittest.cc",
+    "../adblock/list_store_unittest.cc",
+    "../boosts/boost_css_unittest.cc",
+    "../boosts/boost_rules_unittest.cc",
+    "../ai/instant_link_unittest.cc",
+    "../ai/link_safety_unittest.cc",
+    "../ai/page_text_unittest.cc",
+    "../ai/page_watch_unittest.cc",
+    "../ai/title_cleaner_unittest.cc",
+    "../import/arc_archive_unittest.cc",
+    "../import/chromium_data_unittest.cc",
+    "../import/import_source_unittest.cc",
+    "../import/merge_plan_unittest.cc",
+    "../import/moz_lz4_unittest.cc",
+    "../import/mozilla_data_unittest.cc",
+    "../import/nss_keys_unittest.cc",
+    "../import/nss_test_data.h",
+    "../import/safari_data_unittest.cc",
+    "../import/safe_storage_unittest.cc",
+    "../import/zen_import_unittest.cc",
+    "../privacy/link_cleaner_unittest.cc",
+    "../shortcuts/shortcut_commands_unittest.cc",
+    "../shortcuts/shortcut_map_unittest.cc",
+    "../shortcuts/shortcut_unittest.cc",
+    "../spaces/arc_import_unittest.cc",
+    "../spaces/archive_unittest.cc",
+    "../spaces/browser_import_unittest.cc",
+    "../spaces/favorites_unittest.cc",
+    "../spaces/layouts_unittest.cc",
+    "../spaces/link_rules_unittest.cc",
+    "../spaces/notification_count_unittest.cc",
+    "../spaces/spaces_prefs_unittest.cc",
+    "../webkit/webkit_choices_unittest.cc",
+    "../webkit/webkit_offer_rules_unittest.cc",
+    "../webkit/webkit_sites_unittest.cc",
+    "invite_code_unittest.cc",
+    "mcp_page_text_unittest.cc",
+    "split_grid_unittest.cc",
+  ]
+  data = [ "../../adblock/testdata/" ]
+  # Of chrome/browser's, which its framework links for it.
+  frameworks = [ "AVFoundation.framework" ]
+  weak_frameworks = [ "ScreenCaptureKit.framework" ]
+  deps = [
+    ":invite_code",
+    ":mcp_page_text",
+    ":sidebar_state",
+    "//base",
+    "//base/test:run_all_unittests",
+    "//base/test:test_support",
+    "//bro/adblock:cosmetic_rules",
+    "//bro/adblock/compiler",
+    "//bro/browser/adblock:lists",
+    "//bro/browser/boosts:rules",
+    "//bro/browser/ai:text",
+    "//bro/browser/import",
+    "//bro/browser/privacy:link_cleaner",
+    "//bro/browser/shortcuts:model",
+    "//bro/browser/spaces:arc_import",
+    "//bro/browser/spaces:browser_import",
+    "//bro/browser/spaces:import_root",
+    "//bro/browser/spaces:prefs",
+    "//bro/browser/webkit:sites",
+    "//chrome/app:command_ids",
+    "//components/subresource_filter/core/common",
+    "//components/sync_preferences:test_support",
+    "//components/url_pattern_index/proto:url_pattern_index",
+    "//crypto",
+    "//sql",
+    "//testing/gmock",
+    "//testing/gtest",
+    "//third_party/protobuf:protobuf_lite",
+    "//third_party/zlib/google:zip",
+    "//ui/gfx:test_support",
+    "//ui/gfx/geometry",
+    "//url",
+  ]
+}

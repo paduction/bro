@@ -1,0 +1,55 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Bro <contact@browith.me>
+Date: Wed, 28 Oct 2026 00:17:02 +0100
+Subject: [PATCH] =?UTF-8?q?Little=20Bro=20:=20les=20liens=20des=20autres?=
+ =?UTF-8?q?=20apps=20passent=20par=20Bro=20(mini-fen=C3=AAtre=20ou=20Space?=
+ =?UTF-8?q?)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+
+diff --git a/chrome/browser/BUILD.gn b/chrome/browser/BUILD.gn
+index 157e556f61631..5ad48a2c14c36 100644
+--- a/chrome/browser/BUILD.gn
++++ b/chrome/browser/BUILD.gn
+@@ -1819,6 +1819,7 @@ source_set("core") {
+     deps += [
+       ":app_controller_mac",
+       ":chrome_browser_application_mac",
++      "//bro/browser/ui:external_links_hook",
+       ":chrome_browser_main_mac",
+       ":fullscreen",
+       ":global_keyboard_shortcuts_mac",
+diff --git a/chrome/browser/app_controller_mac.mm b/chrome/browser/app_controller_mac.mm
+index 0513dec6f9cec..81efb870f4657 100644
+--- a/chrome/browser/app_controller_mac.mm
++++ b/chrome/browser/app_controller_mac.mm
+@@ -4,6 +4,8 @@
+ 
+ #import "chrome/browser/app_controller_mac.h"
+ 
++#include "bro/browser/ui/external_links_hook.h"
++
+ #include <AppKit/AppKit.h>
+ #include <dispatch/dispatch.h>
+ #include <stddef.h>
+@@ -2061,6 +2063,18 @@ - (Profile*)safeProfileForNewWindows:(Profile*)profile {
+ }
+ 
+ - (void)application:(NSApplication*)sender openURLs:(NSArray<NSURL*>*)urls {
++  // Bro: links from other apps open in Little Bro, or in the Space a rule
++  // sends them to (once a Bro window is up; at launch, Chromium's way).
++  if (_startupComplete) {
++    std::vector<GURL> gurls;
++    for (NSURL* url in urls) {
++      gurls.push_back(net::GURLWithNSURL(url));
++    }
++    if (bro::MaybeHandleExternalLinks(gurls)) {
++      return;
++    }
++  }
++
+   StartupTabs startupTabs;
+   for (NSURL* url in urls) {
+     // Handle the google-chrome:// scheme (and chromium://).

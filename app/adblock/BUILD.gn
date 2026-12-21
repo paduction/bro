@@ -1,0 +1,45 @@
+import("//tools/grit/grit_rule.gni")
+
+# The filter rules shipped with Bro, made by scripts/adblock-lists.sh into
+# data/ (not committed): filters.dat, VERSION, LICENSE for the subresource
+# filter, cosmetic.dat for Bro's page agent.
+
+# Read by the renderers, in Chromium's resources.pak.
+grit("resources") {
+  source = "bro_adblock_resources.grd"
+  outputs = [
+    "grit/bro_adblock_resources.h",
+    "bro_adblock_resources.pak",
+  ]
+  output_dir = "$root_gen_dir/bro/adblock"
+}
+
+# The compiled cosmetic rules, read in place by the renderers and written by
+# the compiler.
+source_set("cosmetic_rules") {
+  sources = [
+    "cosmetic_rules.cc",
+    "cosmetic_rules.h",
+  ]
+  public_deps = [ "//base" ]
+}
+
+if (is_mac) {
+  bundle_data("rules_bundle_data") {
+    sources = [
+      "data/LICENSE",
+      "data/VERSION",
+      "data/filters.dat",
+    ]
+    outputs = [ "{{bundle_resources_dir}}/bro_adblock/{{source_file_part}}" ]
+  }
+} else {
+  copy("rules") {
+    sources = [
+      "data/LICENSE",
+      "data/VERSION",
+      "data/filters.dat",
+    ]
+    outputs = [ "$root_out_dir/bro_adblock/{{source_file_part}}" ]
+  }
+}

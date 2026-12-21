@@ -1,0 +1,9 @@
+
+# win-dev: must be built on Windows (Chromium can't cross-compile Windows from macOS).
+target_cpu = "x64"
+is_debug = false
+is_component_build = true
+dcheck_always_on = true
+symbol_level = 0
+blink_symbol_level = 0
+v8_symbol_level = 0

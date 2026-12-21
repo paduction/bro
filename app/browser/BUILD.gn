@@ -1,0 +1,16 @@
+# Browser-process code that changes Chromium's defaults for Bro.
+
+source_set("startup_defaults") {
+  sources = [
+    "bro_startup_defaults.cc",
+    "bro_startup_defaults.h",
+  ]
+  deps = [
+    "//base",
+    "//chrome/common:non_code_constants",
+    "//components/network_time",
+    "//content/public/common",
+    "//extensions/common",
+    "//ui/base:features",
+  ]
+}

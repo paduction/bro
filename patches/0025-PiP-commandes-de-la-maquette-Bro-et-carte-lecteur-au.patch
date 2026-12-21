@@ -1,0 +1,560 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Bro <contact@browith.me>
+Date: Mon, 26 Oct 2026 17:59:59 +0100
+Subject: [PATCH] PiP : commandes de la maquette Bro et carte lecteur audio
+
+
+diff --git a/chrome/browser/ui/views/overlay/BUILD.gn b/chrome/browser/ui/views/overlay/BUILD.gn
+index 577debb33402f..4f673ec2653f6 100644
+--- a/chrome/browser/ui/views/overlay/BUILD.gn
++++ b/chrome/browser/ui/views/overlay/BUILD.gn
+@@ -74,6 +74,7 @@ source_set("impl") {
+ 
+   deps = [
+     ":overlay",
++    "//bro/browser/ui:pip_controls",
+     "//bro/browser/ui:pip_hook",
+     "//chrome/app/vector_icons",
+     "//chrome/browser:shell_integration",
+diff --git a/chrome/browser/ui/views/overlay/video_overlay_window_views.cc b/chrome/browser/ui/views/overlay/video_overlay_window_views.cc
+index 25217ba03f372..c01730ae5ecaf 100644
+--- a/chrome/browser/ui/views/overlay/video_overlay_window_views.cc
++++ b/chrome/browser/ui/views/overlay/video_overlay_window_views.cc
+@@ -4,6 +4,7 @@
+ 
+ #include "chrome/browser/ui/views/overlay/video_overlay_window_views.h"
+ 
++#include "bro/browser/ui/pip_controls.h"
+ #include "bro/browser/ui/pip_hook.h"
+ #include "chrome/app/vector_icons/vector_icons.h"
+ 
+@@ -18,6 +19,8 @@
+ #include "base/memory/raw_ptr.h"
+ #include "base/notreached.h"
+ #include "base/strings/strcat.h"
++#include "base/strings/string_number_conversions.h"
++#include "base/strings/string_split.h"
+ #include "base/strings/utf_string_conversions.h"
+ #include "base/task/sequenced_task_runner.h"
+ #include "base/time/time.h"
+@@ -77,6 +80,7 @@
+ #include "ui/gfx/geometry/resize_utils.h"
+ #include "ui/gfx/geometry/skia_conversions.h"
+ #include "ui/gfx/text_constants.h"
++#include "ui/views/accessibility/view_accessibility.h"
+ #include "ui/views/background.h"
+ #include "ui/views/controls/image_view.h"
+ #include "ui/views/controls/label.h"
+@@ -113,8 +117,8 @@ namespace {
+ // on UI affordances, such as buttons.
+ constexpr gfx::Size kMinWindowSize(284, 160);
+ 
+-// Bro: the audio player bar (BroSetAudioMode), not resizable.
+-constexpr gfx::Size kBroAudioSize(360, 64);
++// Bro: the audio player (BroSetAudioMode), not resizable.
++constexpr gfx::Size kBroAudioSize(340, 106);
+ 
+ constexpr int kOverlayBorderThickness = 10;
+ 
+@@ -669,6 +673,42 @@ void VideoOverlayWindowViews::OnKeyEvent(ui::KeyEvent* event) {
+   views::Widget::OnKeyEvent(event);
+ }
+ 
++void VideoOverlayWindowViews::BroTestClick(gfx::Point point, bool hover) {
++  views::View* target = GetRootView()->GetEventHandlerForPoint(point);
++  LOG(ERROR) << "Bro pip-click-test: " << (hover ? "survol " : "clic ")
++             << point.ToString() << " -> "
++             << (target ? target->GetClassName() : "rien") << " \""
++             << (target ? base::UTF16ToUTF8(
++                              target->GetViewAccessibility().GetCachedName())
++                        : "")
++             << "\" glisse=" << (GetNonClientComponent(point) == HTCAPTION);
++  const base::TimeTicks now = base::TimeTicks::Now();
++  ui::MouseEvent move(ui::EventType::kMouseMoved, point, point, now,
++                      ui::EF_NONE, ui::EF_NONE);
++  OnMouseEvent(&move);
++  if (!hover) {
++    ui::MouseEvent press(ui::EventType::kMousePressed, point, point, now,
++                         ui::EF_LEFT_MOUSE_BUTTON, ui::EF_LEFT_MOUSE_BUTTON);
++    OnMouseEvent(&press);
++    ui::MouseEvent release(ui::EventType::kMouseReleased, point, point, now,
++                           ui::EF_LEFT_MOUSE_BUTTON, ui::EF_LEFT_MOUSE_BUTTON);
++    OnMouseEvent(&release);
++  }
++  base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(
++      FROM_HERE,
++      base::BindOnce(
++          [](base::WeakPtr<VideoOverlayWindowViews> overlay) {
++            if (overlay) {
++              LOG(ERROR) << "Bro pip-click-test: fenêtre "
++                         << overlay->GetBounds().size().ToString()
++                         << " audio=" << overlay->bro_controls_->audio_mode()
++                         << " muet=" << overlay->controller_->GetMuteStatus();
++            }
++          },
++          weak_factory_.GetWeakPtr()),
++      base::Milliseconds(800));
++}
++
+ void VideoOverlayWindowViews::OnMouseEvent(ui::MouseEvent* event) {
+   switch (event->type()) {
+       // Only show the media controls when the mouse is hovering over the
+@@ -1033,30 +1073,14 @@ bool VideoOverlayWindowViews::ControlsHitTestContainsPoint(
+   if (!AreControlsVisible()) {
+     return false;
+   }
+-  if (GetBackToTabControlsBounds().Contains(point) ||
++  // Bro's controls, and those of Chromium it keeps: skip ad, the video
++  // conferencing ones.
++  if ((bro_controls_ && bro_controls_->HasControlAt(point)) ||
+       GetSkipAdControlsBounds().Contains(point) ||
+-      GetCloseControlsBounds().Contains(point) ||
+-      GetMinimizeControlsBounds().Contains(point) ||
+-      (bro_new_window_button_ &&
+-       bro_new_window_button_->GetMirroredBounds().Contains(point)) ||
+-      (bro_fullscreen_button_ &&
+-       bro_fullscreen_button_->GetMirroredBounds().Contains(point)) ||
+-      (bro_audio_button_ && bro_audio_button_->GetVisible() &&
+-       bro_audio_button_->GetMirroredBounds().Contains(point)) ||
+-      (bro_video_button_ && bro_video_button_->GetVisible() &&
+-       bro_video_button_->GetMirroredBounds().Contains(point)) ||
+-      GetPlayPauseControlsBounds().Contains(point) ||
+-      GetReplay10SecondsButtonBounds().Contains(point) ||
+-      GetForward10SecondsButtonBounds().Contains(point) ||
+-      GetNextTrackControlsBounds().Contains(point) ||
+-      GetPreviousTrackControlsBounds().Contains(point) ||
+-      GetToggleMicrophoneButtonBounds().Contains(point) ||
+-      GetToggleCameraButtonBounds().Contains(point) ||
+-      GetHangUpButtonBounds().Contains(point) ||
+-      GetToggleMuteButtonBounds().Contains(point) ||
+-      GetProgressViewBounds().Contains(point) ||
+-      GetLiveCaptionButtonBounds().Contains(point) ||
+-      GetLiveCaptionDialogBounds().Contains(point)) {
++      (vc_controls_container_view_->GetVisible() &&
++       (GetToggleMicrophoneButtonBounds().Contains(point) ||
++        GetToggleCameraButtonBounds().Contains(point) ||
++        GetHangUpButtonBounds().Contains(point)))) {
+     return true;
+   }
+   return false;
+@@ -1368,6 +1392,60 @@ void VideoOverlayWindowViews::SetUpViews() {
+   controls_bottom_scrim_view_ =
+       AddChildView(&view_holder_, std::move(controls_bottom_scrim_view));
+   title_view_ = AddChildView(&view_holder_, std::move(title_view));
++
++  // Bro draws its own controls (bro/browser/ui/pip_controls.h), on top of
++  // Chromium's hidden ones, and a progress line shown without them.
++  bro::PipControls::Actions bro_actions;
++  bro_actions.play_pause = base::BindRepeating(
++      [](VideoOverlayWindowViews* overlay) { overlay->TogglePlayPause(); },
++      base::Unretained(this));
++  bro_actions.next_track = base::BindRepeating(
++      [](VideoOverlayWindowViews* overlay) {
++        if (overlay->show_next_track_button_) {
++          overlay->controller_->NextTrack();
++        } else if (overlay->show_next_slide_button_) {
++          overlay->controller_->NextSlide();
++        }
++      },
++      base::Unretained(this));
++  bro_actions.toggle_mute = base::BindRepeating(
++      [](VideoOverlayWindowViews* overlay) {
++        overlay->controller_->RequestMute(
++            !overlay->controller_->GetMuteStatus());
++      },
++      base::Unretained(this));
++  bro_actions.back_to_tab = base::BindRepeating([] {
++    PictureInPictureWindowManager::GetInstance()
++        ->ExitPictureInPictureViaWindowUi(
++            PictureInPictureWindowManager::UiBehavior::
++                kCloseWindowAndFocusOpener);
++  });
++  bro_actions.close =
++      base::BindRepeating(&VideoOverlayWindowViews::CloseAndPauseIfAvailable,
++                          base::Unretained(this));
++  if (bro::HasPipNewWindowHandler()) {
++    // The page in full screen on the PiP window's screen (drag it there
++    // first).
++    bro_actions.fullscreen = base::BindRepeating(
++        [](VideoOverlayWindowViews* overlay) {
++          if (overlay->GetController()) {
++            bro::OpenPipVideoInNewWindow(
++                overlay->GetController()->GetWebContents(),
++                overlay->GetBounds(), /*fullscreen=*/true);
++          }
++        },
++        base::Unretained(this));
++  }
++  bro_actions.audio_mode = base::BindRepeating(
++      &VideoOverlayWindowViews::BroSetAudioMode, base::Unretained(this));
++  bro_actions.seek = base::BindRepeating(
++      &VideoOverlayWindowViews::SeekForProgressBarInteraction,
++      base::Unretained(this));
++  auto bro_controls = std::make_unique<bro::PipControls>(
++      controller_->GetWebContents(), std::move(bro_actions));
++  bro_progress_line_ =
++      AddChildView(&view_holder_, bro_controls->CreateProgressLine());
++
+   controls_container_view_ =
+       AddChildView(&view_holder_, std::move(controls_container_view));
+ 
+@@ -1386,50 +1464,6 @@ void VideoOverlayWindowViews::SetUpViews() {
+       controls_container_view_->AddChildView(std::move(minimize_button));
+   back_to_tab_button_ =
+       controls_container_view_->AddChildView(std::move(back_to_tab_button));
+-  if (bro::HasPipNewWindowHandler()) {
+-    bro_new_window_button_ = controls_container_view_->AddChildView(
+-        std::make_unique<SimpleOverlayWindowImageButton>(
+-            base::BindRepeating(
+-                [](VideoOverlayWindowViews* overlay) {
+-                  if (overlay->GetController()) {
+-                    bro::OpenPipVideoInNewWindow(
+-                        overlay->GetController()->GetWebContents(),
+-                        overlay->GetBounds(), /*fullscreen=*/false);
+-                  }
+-                },
+-                base::Unretained(this)),
+-            kNewWindowIcon, u"Ouvrir dans une nouvelle fenêtre"));
+-    bro_new_window_button_->SetSize(gfx::Size(24, 24));
+-    // The page in full screen on the screen of the PiP window (drag it
+-    // there first).
+-    bro_fullscreen_button_ = controls_container_view_->AddChildView(
+-        std::make_unique<SimpleOverlayWindowImageButton>(
+-            base::BindRepeating(
+-                [](VideoOverlayWindowViews* overlay) {
+-                  if (overlay->GetController()) {
+-                    bro::OpenPipVideoInNewWindow(
+-                        overlay->GetController()->GetWebContents(),
+-                        overlay->GetBounds(), /*fullscreen=*/true);
+-                  }
+-                },
+-                base::Unretained(this)),
+-            kFullscreenIcon, u"Plein écran sur cet écran"));
+-    bro_fullscreen_button_->SetSize(gfx::Size(24, 24));
+-  }
+-  // Bro's audio player bar, in any PiP of a video.
+-  bro_audio_button_ = controls_container_view_->AddChildView(
+-      std::make_unique<SimpleOverlayWindowImageButton>(
+-          base::BindRepeating(&VideoOverlayWindowViews::BroSetAudioMode,
+-                              base::Unretained(this), true),
+-          vector_icons::kHeadphonesIcon, u"Réduire en lecteur audio"));
+-  bro_audio_button_->SetSize(gfx::Size(24, 24));
+-  bro_video_button_ = controls_container_view_->AddChildView(
+-      std::make_unique<SimpleOverlayWindowImageButton>(
+-          base::BindRepeating(&VideoOverlayWindowViews::BroSetAudioMode,
+-                              base::Unretained(this), false),
+-          vector_icons::kPictureInPictureAltIcon, u"Revenir à la vidéo"));
+-  bro_video_button_->SetSize(gfx::Size(24, 24));
+-  bro_video_button_->SetVisible(false);
+   // Development aid: --bro-pip-audio-test shrinks the PiP to the bar after
+   // 2 s (=back: then back to the video 3 s later; =controls: no bar, the
+   // video's controls kept shown).
+@@ -1455,8 +1489,38 @@ void VideoOverlayWindowViews::SetUpViews() {
+           base::Seconds(5));
+     }
+   }
++  // Development aid: --bro-pip-click-test="T:X,Y;..." clicks the window at
++  // (X,Y) T s after it opens ("T:hX,Y" only moves the mouse there) and logs
++  // what is under it.
++  if (const base::CommandLine* command_line =
++          base::CommandLine::ForCurrentProcess();
++      command_line->HasSwitch("bro-pip-click-test")) {
++    for (const std::string& step : base::SplitString(
++             command_line->GetSwitchValueASCII("bro-pip-click-test"), ";",
++             base::TRIM_WHITESPACE, base::SPLIT_WANT_NONEMPTY)) {
++      const std::vector<std::string> parts = base::SplitString(
++          step, ":,", base::TRIM_WHITESPACE, base::SPLIT_WANT_NONEMPTY);
++      const bool hover = parts.size() == 3 && parts[1].starts_with("h");
++      int t = 0, x = 0, y = 0;
++      if (parts.size() != 3 || !base::StringToInt(parts[0], &t) ||
++          !base::StringToInt(hover ? parts[1].substr(1) : parts[1], &x) ||
++          !base::StringToInt(parts[2], &y)) {
++        continue;
++      }
++      base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(
++          FROM_HERE,
++          base::BindOnce(&VideoOverlayWindowViews::BroTestClick,
++                         weak_factory_.GetWeakPtr(), gfx::Point(x, y), hover),
++          base::Seconds(t));
++    }
++  }
+   close_controls_view_ =
+       controls_container_view_->AddChildView(std::move(close_controls_view));
++  for (views::View* view : std::initializer_list<views::View*>{
++           title_view_, controls_top_scrim_view_, controls_bottom_scrim_view_,
++           close_controls_view_, minimize_button_, back_to_tab_button_}) {
++    view->SetVisible(false);
++  }
+ 
+   replay_10_seconds_button_ = playback_controls_container_view_->AddChildView(
+       std::move(replay_10_seconds_button));
+@@ -1499,6 +1563,9 @@ void VideoOverlayWindowViews::SetUpViews() {
+   resize_handle_view_ =
+       controls_container_view_->AddChildView(std::move(resize_handle_view));
+ #endif
++
++  bro_controls_ =
++      controls_container_view_->AddChildView(std::move(bro_controls));
+ }
+ 
+ void VideoOverlayWindowViews::OnRootViewReady() {
+@@ -1594,8 +1661,16 @@ void VideoOverlayWindowViews::OnUpdateControlsBounds() {
+   UpdateResizeHandleBounds(quadrant);
+ #endif
+ 
++  // Bro's controls cover the window (Chromium's are hidden), its progress
++  // line the bottom edge.
++  bro_controls_->SetBoundsRect(gfx::Rect(GetBounds().size()));
++  bro_progress_line_->SetBounds(0, GetBounds().height() - 3,
++                                GetBounds().width(), 3);
++  bro_controls_->SetHasNextTrack(show_next_track_button_ ||
++                                 show_next_slide_button_);
+   if (bro_audio_mode_) {
+-    BroLayoutAudioMode();
++    vc_controls_container_view_->SetVisible(false);
++    playback_controls_container_view_->SetVisible(false);
+     return;
+   }
+ 
+@@ -1642,14 +1717,11 @@ void VideoOverlayWindowViews::OnUpdateControlsBounds() {
+       {bounds.width(), bounds.height() - (2 * top_controls_bounds.height())});
+ 
+   // TODO(crbug.com/433972713): Set to default behavior once fix is confirmed.
+-  // Bro's buttons (28 px each) stand left of the minimize button.
+-  const int origin_right_margin =
+-      kOriginRightMargin + (bro_new_window_button_ ? 84 : 28);
+   if (base::FeatureList::IsEnabled(
+           media::kVideoPipDisplaySmoothnessOptimization)) {
+     title_view_->SetBoundsRect(
+         {top_controls_bounds.x(), top_controls_bounds.y(),
+-         top_controls_bounds.width() - origin_right_margin,
++         top_controls_bounds.width() - kOriginRightMargin,
+          kFaviconTopMargin + kFaviconSize.height()});
+   } else {
+     title_view_->SetSize(bounds.size());
+@@ -1675,20 +1747,11 @@ void VideoOverlayWindowViews::OnUpdateControlsBounds() {
+                              kOriginTopMargin);
+   origin_->SetPosition(origin_position);
+   origin_->SetSize(
+-      {top_controls_bounds.width() - origin_position.x() - origin_right_margin,
++      {top_controls_bounds.width() - origin_position.x() - kOriginRightMargin,
+        kOriginHeight});
+ 
+   minimize_button_->SetPosition(GetBounds().size());
+   back_to_tab_button_->SetPosition(GetBounds().size());
+-  if (bro_new_window_button_) {
+-    // Left of the minimize button (24 px buttons, 52 px from the right).
+-    bro_new_window_button_->SetPosition(
+-        gfx::Point(GetBounds().width() - 24 - 76, 5));
+-    bro_fullscreen_button_->SetPosition(
+-        gfx::Point(GetBounds().width() - 24 - 104, 5));
+-  }
+-  bro_audio_button_->SetPosition(gfx::Point(
+-      GetBounds().width() - 24 - (bro_new_window_button_ ? 132 : 76), 5));
+ 
+   const bool showing_vc_controls = show_toggle_camera_button_ ||
+                                    show_toggle_microphone_button_ ||
+@@ -1723,9 +1786,13 @@ void VideoOverlayWindowViews::OnUpdateControlsBounds() {
+     toggle_microphone_button_->SetPosition(center_right_control_position);
+     vc_controls_container_view_->SetVisible(true);
+     playback_controls_container_view_->SetVisible(false);
++    bro_controls_->SetPlayPauseVisible(false);
+     return;
+   }
+-  playback_controls_container_view_->SetVisible(show_playback_controls_);
++  // Bro: its own playback controls.
++  playback_controls_container_view_->SetVisible(false);
++  bro_controls_->SetPlayPauseVisible(show_playback_controls_ &&
++                                     show_play_pause_button_);
+   vc_controls_container_view_->SetVisible(false);
+ 
+   play_pause_controls_view_->SetPosition(center_control_position);
+@@ -1830,28 +1897,9 @@ void VideoOverlayWindowViews::BroSetAudioMode(bool audio) {
+     SetLiveCaptionDialogVisibility(false);
+   }
+   bro_audio_mode_ = audio;
+-
+-  if (audio) {
+-    for (views::View* view : std::initializer_list<views::View*>{
+-             video_view_, title_view_, controls_top_scrim_view_,
+-             controls_bottom_scrim_view_, minimize_button_,
+-             back_to_tab_button_, back_to_tab_label_button_,
+-             bro_new_window_button_, bro_fullscreen_button_,
+-             bro_audio_button_, skip_ad_controls_view_, live_caption_button_,
+-             toggle_mute_button_}) {
+-      if (view) {
+-        bro_hidden_views_.emplace_back(view, view->GetVisible());
+-        view->SetVisible(false);
+-      }
+-    }
+-  } else {
+-    for (auto& [view, visible] : bro_hidden_views_) {
+-      view->SetVisible(visible);
+-    }
+-    bro_hidden_views_.clear();
+-  }
+-  bro_video_button_->SetVisible(audio);
+-  // The bar keeps its controls on screen.
++  video_view_->SetVisible(!audio);
++  bro_controls_->SetAudioMode(audio);
++  // The player keeps its controls on screen.
+   if (audio) {
+     force_controls_visible_ = true;
+   } else {
+@@ -1881,57 +1929,6 @@ void VideoOverlayWindowViews::BroSetAudioMode(bool audio) {
+   OnUpdateControlsBounds();
+ }
+ 
+-void VideoOverlayWindowViews::BroLayoutAudioMode() {
+-  // Play / pause, next track (forward 10 s when the page has none), the
+-  // progress and time; "Revenir à la vidéo" under close.
+-  constexpr int kMargin = 8;
+-  constexpr int kGap = 4;
+-  constexpr int kProgressHeight = 26;
+-  constexpr int kTimeHeight = 16;
+-  const gfx::Size size = GetBounds().size();
+-
+-  vc_controls_container_view_->SetVisible(false);
+-  playback_controls_container_view_->SetSize(size);
+-  playback_controls_container_view_->SetVisible(show_playback_controls_);
+-
+-  play_pause_controls_view_->SetPosition(
+-      {kMargin, (size.height() - kCenterButtonSize) / 2});
+-  play_pause_controls_view_->SetVisible(show_play_pause_button_);
+-
+-  const bool has_next = show_next_track_button_ || show_next_slide_button_;
+-  const gfx::Point next_position(
+-      kMargin + kCenterButtonSize + kGap,
+-      (size.height() - kActionButtonSize.height()) / 2);
+-  next_track_controls_view_->SetPosition(next_position);
+-  next_track_controls_view_->SetVisible(has_next);
+-  next_track_controls_view_->SetEnabled(has_next);
+-  forward_10_seconds_button_->SetPosition(next_position);
+-  forward_10_seconds_button_->SetVisible(!has_next && !is_live_);
+-  previous_track_controls_view_->SetVisible(false);
+-  replay_10_seconds_button_->SetVisible(false);
+-
+-  const int progress_x = next_position.x() + kActionButtonSize.width() + kGap;
+-  const int progress_width = size.width() - progress_x - 36;
+-  progress_view_->SetPosition({progress_x, 6});
+-  progress_view_->SetSize({progress_width, kProgressHeight});
+-
+-  const gfx::Point time_position(progress_x + 4,
+-                                 size.height() - 12 - kTimeHeight);
+-  timestamp_->SetPosition(time_position);
+-  timestamp_->SetSize({progress_width - 8, kTimeHeight});
+-  timestamp_->SetVisible(!is_live_);
+-  live_status_->SetPosition(time_position);
+-  live_status_->SetMaximumWidthSingleLine(progress_width - 8);
+-  live_status_->SetSize(
+-      {live_status_->GetPreferredSize({progress_width - 8, kTimeHeight})
+-           .width(),
+-       kTimeHeight});
+-  live_status_->SetVisible(is_live_);
+-
+-  bro_video_button_->SetPosition(
+-      {size.width() - 24 - 4, size.height() - 24 - 5});
+-}
+-
+ #if BUILDFLAG(IS_CHROMEOS)
+ void VideoOverlayWindowViews::UpdateResizeHandleBounds(
+     WindowQuadrant quadrant) {
+@@ -2071,6 +2068,7 @@ void VideoOverlayWindowViews::UpdateNaturalSize(const gfx::Size& natural_size) {
+ void VideoOverlayWindowViews::SetPlaybackState(PlaybackState playback_state) {
+   playback_state_for_testing_ = playback_state;
+   play_pause_controls_view_->SetPlaybackState(playback_state);
++  bro_controls_->SetPlaying(playback_state == kPlaying);
+ }
+ 
+ void VideoOverlayWindowViews::SetPlayPauseButtonVisibility(bool is_visible) {
+@@ -2141,6 +2139,7 @@ void VideoOverlayWindowViews::SetMediaMuted(bool muted) {
+   if (toggle_mute_button_) {
+     toggle_mute_button_->SetMutedState(muted);
+   }
++  bro_controls_->SetMuted(muted);
+ }
+ 
+ void VideoOverlayWindowViews::SetToggleMicrophoneButtonVisibility(
+@@ -2175,12 +2174,14 @@ void VideoOverlayWindowViews::SetMediaPosition(
+     const media_session::MediaPosition& position) {
+   position_ = position;
+   progress_view_->UpdateProgress(position);
++  bro_controls_->SetMediaPosition(position);
+   UpdateTimestampLabel(position_.GetPosition(), position_.duration());
+ }
+ 
+ void VideoOverlayWindowViews::SetSourceTitle(
+     const std::u16string& source_title) {
+   origin_->SetText(source_title);
++  bro_controls_->SetSourceTitle(source_title);
+ }
+ 
+ void VideoOverlayWindowViews::SetFaviconImages(
+@@ -2415,6 +2416,7 @@ void VideoOverlayWindowViews::TogglePlayPause() {
+   // the media player yet.
+   bool is_active = controller_->TogglePlayPause();
+   play_pause_controls_view_->SetPlaybackState(is_active ? kPlaying : kPaused);
++  bro_controls_->SetPlaying(is_active);
+ }
+ 
+ void VideoOverlayWindowViews::Replay10Seconds() {
+diff --git a/chrome/browser/ui/views/overlay/video_overlay_window_views.h b/chrome/browser/ui/views/overlay/video_overlay_window_views.h
+index 64eae8681287c..ae5e5345d8ed8 100644
+--- a/chrome/browser/ui/views/overlay/video_overlay_window_views.h
++++ b/chrome/browser/ui/views/overlay/video_overlay_window_views.h
+@@ -6,8 +6,6 @@
+ #define CHROME_BROWSER_UI_VIEWS_OVERLAY_VIDEO_OVERLAY_WINDOW_VIEWS_H_
+ 
+ #include <optional>
+-#include <utility>
+-#include <vector>
+ 
+ #include "base/memory/raw_ptr.h"
+ #include "base/memory/weak_ptr.h"
+@@ -29,6 +27,10 @@
+ #include "chromeos/ui/frame/highlight_border_overlay.h"
+ #endif
+ 
++namespace bro {
++class PipControls;
++}  // namespace bro
++
+ namespace views {
+ class ImageView;
+ class Label;
+@@ -286,11 +288,11 @@ class VideoOverlayWindowViews : public content::VideoOverlayWindow,
+  private:
+   friend class VideoPictureInPictureWindowControllerBrowserTest;
+ 
+-  // Bro: shrinks the window to an audio player bar (play / pause, next track,
++  // Bro: shrinks the window to an audio player (play / pause, next track,
+   // progress), or brings the video back at its former size.
+   void BroSetAudioMode(bool audio);
+-  // The bar's controls (OnUpdateControlsBounds in audio mode).
+-  void BroLayoutAudioMode();
++  // --bro-pip-click-test: a click (or a hover) at `point`.
++  void BroTestClick(gfx::Point point, bool hover);
+ 
+   // Return the work area for the nearest display the widget is on.
+   gfx::Rect GetWorkAreaForWindow() const;
+@@ -490,16 +492,12 @@ class VideoOverlayWindowViews : public content::VideoOverlayWindow,
+   raw_ptr<CloseImageButton> close_controls_view_ = nullptr;
+   raw_ptr<OverlayWindowMinimizeButton> minimize_button_ = nullptr;
+   raw_ptr<OverlayWindowBackToTabButton> back_to_tab_button_ = nullptr;
+-  // Bro: opens the video's page in a new window, on the PiP's screen.
+-  raw_ptr<SimpleOverlayWindowImageButton> bro_new_window_button_ = nullptr;
+-  raw_ptr<SimpleOverlayWindowImageButton> bro_fullscreen_button_ = nullptr;
+-  // Bro: "Réduire en lecteur audio", and in the bar "Revenir à la vidéo".
+-  raw_ptr<SimpleOverlayWindowImageButton> bro_audio_button_ = nullptr;
+-  raw_ptr<SimpleOverlayWindowImageButton> bro_video_button_ = nullptr;
++  // Bro: its controls, in place of Chromium's (bro/browser/ui/pip_controls.h),
++  // and the progress line along the bottom edge, shown without them.
++  raw_ptr<bro::PipControls> bro_controls_ = nullptr;
++  raw_ptr<views::View> bro_progress_line_ = nullptr;
+   bool bro_audio_mode_ = false;
+   gfx::Size bro_video_size_;
+-  // The views the bar hides, with their visibility before.
+-  std::vector<std::pair<raw_ptr<views::View>, bool>> bro_hidden_views_;
+   raw_ptr<BackToTabLabelButton> back_to_tab_label_button_ = nullptr;
+   raw_ptr<SimpleOverlayWindowImageButton> previous_track_controls_view_ =
+       nullptr;

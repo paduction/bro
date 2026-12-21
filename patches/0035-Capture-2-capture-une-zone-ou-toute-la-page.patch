@@ -1,0 +1,35 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Bro <contact@browith.me>
+Date: Wed, 28 Oct 2026 00:17:06 +0100
+Subject: [PATCH] =?UTF-8?q?Capture=20:=20=E2=87=A7=E2=8C=982=20capture=20u?=
+ =?UTF-8?q?ne=20zone=20ou=20toute=20la=20page?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+
+diff --git a/chrome/app/chrome_command_ids.h b/chrome/app/chrome_command_ids.h
+index bbc323f128701..08c4003841dd5 100644
+--- a/chrome/app/chrome_command_ids.h
++++ b/chrome/app/chrome_command_ids.h
+@@ -96,6 +96,7 @@
+ #define IDC_BRO_ONBOARDING              34807
+ #define IDC_BRO_SETTINGS                34808
+ #define IDC_BRO_HISTORY                 34809
++#define IDC_BRO_CAPTURE                 34810
+ #define IDC_BRO_SEND_TO_SCREEN_1        34811
+ #define IDC_BRO_SEND_TO_SCREEN_9        34819
+ #define IDC_BRO_FULLSCREEN_ON_SCREEN_1  34821
+diff --git a/chrome/browser/global_keyboard_shortcuts_mac.mm b/chrome/browser/global_keyboard_shortcuts_mac.mm
+index 16ee65e7211c4..8b56839383d76 100644
+--- a/chrome/browser/global_keyboard_shortcuts_mac.mm
++++ b/chrome/browser/global_keyboard_shortcuts_mac.mm
+@@ -123,6 +123,8 @@ CommandForKeyEventResult ShortcutCommand(int cmd) {
+       // ⇧⌘N stays the private window.
+       {true,  false, true,  false, kVK_ANSI_N,            IDC_BRO_NEW_SPACE},
+       {true,  false, false, true,  kVK_ANSI_R,            IDC_BRO_RESOURCES},
++      // ⇧⌘2: capture (⇧⌘3, 4 and 5 are macOS's own).
++      {true,  true,  false, false, kVK_ANSI_2,            IDC_BRO_CAPTURE},
+       {true,  false, true,  false, kVK_ANSI_1,            IDC_BRO_SEND_TO_SCREEN_1},
+       {true,  false, true,  false, kVK_ANSI_2,            IDC_BRO_SEND_TO_SCREEN_1 + 1},
+       {true,  false, true,  false, kVK_ANSI_3,            IDC_BRO_SEND_TO_SCREEN_1 + 2},

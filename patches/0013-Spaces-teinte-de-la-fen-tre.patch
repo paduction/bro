@@ -1,0 +1,128 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Bro <contact@browith.me>
+Date: Sun, 25 Oct 2026 17:50:43 +0100
+Subject: [PATCH] =?UTF-8?q?Spaces=20:=20teinte=20de=20la=20fen=C3=AAtre?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Le matériau de verre de la fenêtre mélange l'accent du Space actif (10 % en
+clair, 14 % en sombre), barre latérale et pourtour de la page compris.
+
+diff --git a/chrome/browser/ui/views/frame/browser_native_widget_mac.h b/chrome/browser/ui/views/frame/browser_native_widget_mac.h
+index 7c85a21674973..d835d45192e47 100644
+--- a/chrome/browser/ui/views/frame/browser_native_widget_mac.h
++++ b/chrome/browser/ui/views/frame/browser_native_widget_mac.h
+@@ -144,6 +144,10 @@ class BrowserNativeWidgetMac : public views::NativeWidgetMac,
+   base::CallbackListSubscription glass_eligibility_subscription_;
+   base::CallbackListSubscription multiple_open_profiles_subscription_;
+   base::CallbackListSubscription paint_as_active_subscription_;
++  // Bro: the active Space's tint changed.
++  // Bro: the bottom of the Space's ambiance last drawn (a gradient).
++  std::optional<SkColor> bro_last_bottom_color_;
++  base::CallbackListSubscription bro_tint_subscription_;
+ 
+   // Kept apart from `weak_ptr_factory_`, which UpdateGlassEligibility()
+   // invalidates, so a glass eligibility change does not cancel the
+diff --git a/chrome/browser/ui/views/frame/browser_native_widget_mac.mm b/chrome/browser/ui/views/frame/browser_native_widget_mac.mm
+index 33d13b815a1b6..12add32741c42 100644
+--- a/chrome/browser/ui/views/frame/browser_native_widget_mac.mm
++++ b/chrome/browser/ui/views/frame/browser_native_widget_mac.mm
+@@ -8,6 +8,8 @@
+ 
+ #include <array>
+ 
++#import <QuartzCore/QuartzCore.h>
++
+ #import "base/apple/foundation_util.h"
+ #include "base/check_op.h"
+ #include "base/functional/bind.h"
+@@ -224,6 +226,16 @@ - (NSTouchBar*)makeTouchBar {
+     : views::NativeWidgetMac(browser_widget), browser_view_(browser_view) {
+   CHECK(browser_widget);
+   CHECK(browser_view);
++  // Bro: the material takes a new Space tint at once (a theme change would
++  // not reach here: the color provider is the same).
++  bro_tint_subscription_ = bro::RegisterSpaceTintChanged(base::BindRepeating(
++      [](BrowserNativeWidgetMac* self, const views::View* view) {
++        if (view == self->browser_view_) {
++          self->last_theme_color_.reset();
++          self->UpdateBackgroundColor();
++        }
++      },
++      base::Unretained(this)));
+   if (GetRemoteCocoaApplicationHost()) {
+     // Only add observer on PWA.
+     chrome::AddCommandObserver(browser_view_->browser(), IDC_BACK, this);
+@@ -1216,8 +1228,14 @@ - (NSTouchBar*)makeTouchBar {
+   }
+ 
+   const bool is_active = GetWidget()->ShouldPaintAsActive();
+-  const SkColor theme_color = browser_view_->GetColorProvider()->GetColor(
++  // Bro: the window material takes the active Space's tint, a gradient from
++  // its color (top) into its companion hue (bottom).
++  const SkColor frame_color = browser_view_->GetColorProvider()->GetColor(
+       is_active ? ui::kColorFrameActive : ui::kColorFrameInactive);
++  const SkColor theme_color =
++      bro::TintFrameColorForSpace(browser_view_, frame_color);
++  const SkColor bottom_color =
++      bro::TintFrameBottomColorForSpace(browser_view_, frame_color);
+ 
+   const bool is_vertical_tabs = browser_view_->ShouldDrawVerticalTabStrip();
+ 
+@@ -1228,12 +1246,14 @@ - (NSTouchBar*)makeTouchBar {
+   // Avoid updating the background view if the theme colors, tab strip
+   // orientation, and multiple open profiles state haven't changed.
+   if (last_theme_color_ == theme_color &&
++      bro_last_bottom_color_ == bottom_color &&
+       last_is_vertical_tabs_ == is_vertical_tabs &&
+       has_multiple_profiles_open_ == are_multiple_profiles_open) {
+     return;
+   }
+ 
+   last_theme_color_ = theme_color;
++  bro_last_bottom_color_ = bottom_color;
+   last_is_vertical_tabs_ = is_vertical_tabs;
+   has_multiple_profiles_open_ = are_multiple_profiles_open;
+ 
+@@ -1248,6 +1268,40 @@ - (NSTouchBar*)makeTouchBar {
+   tint_view_.layer.backgroundColor =
+       [NSColor colorWithSRGBRed:r green:g blue:b alpha:tint_opacity].CGColor;
+ 
++  // Bro: the gradient, over the top color, in a layer of its own.
++  CAGradientLayer* gradient = nil;
++  for (CALayer* layer in tint_view_.layer.sublayers) {
++    if ([layer.name isEqualToString:@"bro-ambiance"]) {
++      gradient = base::apple::ObjCCast<CAGradientLayer>(layer);
++    }
++  }
++  if (bottom_color != theme_color) {
++    if (!gradient) {
++      gradient = [CAGradientLayer layer];
++      gradient.name = @"bro-ambiance";
++      gradient.frame = tint_view_.layer.bounds;
++      gradient.autoresizingMask =
++          kCALayerWidthSizable | kCALayerHeightSizable;
++      [tint_view_.layer addSublayer:gradient];
++    }
++    CGColorRef top = [NSColor colorWithSRGBRed:r green:g blue:b alpha:tint_opacity].CGColor;
++    CGColorRef bottom =
++        [NSColor colorWithSRGBRed:SkColorGetR(bottom_color) / 255.0
++                            green:SkColorGetG(bottom_color) / 255.0
++                             blue:SkColorGetB(bottom_color) / 255.0
++                            alpha:tint_opacity]
++            .CGColor;
++    // y = 0 is the bottom unless the layer is drawn flipped.
++    const bool flipped = tint_view_.layer.contentsAreFlipped;
++    gradient.startPoint = CGPointMake(0.5, 0);
++    gradient.endPoint = CGPointMake(0.5, 1);
++    gradient.colors = flipped ? @[ (__bridge id)top, (__bridge id)bottom ]
++                              : @[ (__bridge id)bottom, (__bridge id)top ];
++    gradient.hidden = NO;
++  } else if (gradient) {
++    gradient.hidden = YES;
++  }
++
+   if (opaque_background_view_) {
+     opaque_background_view_.layer.backgroundColor =
+         [NSColor colorWithSRGBRed:r green:g blue:b alpha:1.0].CGColor;

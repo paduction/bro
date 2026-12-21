@@ -1,0 +1,40 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Bro <contact@browith.me>
+Date: Fri, 4 Dec 2026 18:35:50 +0100
+Subject: [PATCH] =?UTF-8?q?Aper=C3=A7u=20:=20un=20lien=20target=3D=5Fblank?=
+ =?UTF-8?q?=20sans=20opener=20cliqu=C3=A9=20dans=20un=20favori=20ou=20un?=
+ =?UTF-8?q?=20site=20=C3=A9pingl=C3=A9=20vers=20un=20autre=20site=20s'ouvr?=
+ =?UTF-8?q?e=20dans=20l'aper=C3=A7u=20(Lookout)=20au=20lieu=20d'un=20nouve?=
+ =?UTF-8?q?l=20onglet?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+
+diff --git a/chrome/browser/ui/browser_web_contents_delegate/browser_web_contents_delegate.cc b/chrome/browser/ui/browser_web_contents_delegate/browser_web_contents_delegate.cc
+index 5f02808dade7c..3cbf9f26be5b2 100644
+--- a/chrome/browser/ui/browser_web_contents_delegate/browser_web_contents_delegate.cc
++++ b/chrome/browser/ui/browser_web_contents_delegate/browser_web_contents_delegate.cc
+@@ -731,6 +731,22 @@ content::WebContents* BrowserWebContentsDelegate::AddNewContents(
+     const blink::mojom::WindowFeatures& window_features,
+     bool user_gesture,
+     bool* was_blocked) {
++  // Bro: a link opening a new tab (target="_blank") from a favorite or a
++  // pinned site, to another site, shows in the window's Lookout preview
++  // instead. Only without an opener (noopener, as mail links are): a page
++  // that keeps a hand on the one it opened (a sign-in popup) gets its tab.
++  if (source && user_gesture &&
++      disposition == ui::mojom::WindowOpenDisposition::kNewForegroundTab &&
++      !new_contents->HasOpener() && target_url.SchemeIsHTTPOrHTTPS()) {
++    content::OpenURLParams params(target_url, content::Referrer(), disposition,
++                                  ui::PAGE_TRANSITION_LINK,
++                                  /*is_renderer_initiated=*/true);
++    params.user_gesture = true;
++    if (bro::MaybeOpenInLookout(&*browser_, source, params)) {
++      return nullptr;
++    }
++  }
++
+   // Handle a window.open() split tab request. The renderer chooses a tab or
+   // popup disposition as the fallback, and the browser decides whether to
+   // create the split. The renderer doesn't send the request if the user's

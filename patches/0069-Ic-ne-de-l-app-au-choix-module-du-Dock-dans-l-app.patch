@@ -1,0 +1,23 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Bro <contact@browith.me>
+Date: Sat, 19 Dec 2026 09:56:13 +0100
+Subject: [PATCH] =?UTF-8?q?Ic=C3=B4ne=20de=20l'app=20au=20choix=20:=20modu?=
+ =?UTF-8?q?le=20du=20Dock=20dans=20l'app?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
+diff --git a/chrome/BUILD.gn b/chrome/BUILD.gn
+index 3a027073a18e5..b5c5f6bb47776 100644
+--- a/chrome/BUILD.gn
++++ b/chrome/BUILD.gn
+@@ -587,6 +587,7 @@ if (is_win) {
+       ":chrome_app_strings_bundle_data",
+       ":chrome_resources",
+       ":chrome_versioned_bundle_data",
++      "//bro/dock_tile",
+     ]
+ 
+     if (enable_updater) {

@@ -1,0 +1,23 @@
+# Chromium checkout and its build outputs (≈100+ Go), never committed.
+/chromium/
+# depot_tools and other fetched tooling.
+/.tools/
+# Throwaway browser profiles used by scripts/run.sh.
+/.profiles/
+.DS_Store
+# Python bytecode from scripts/ and app/branding/.
+__pycache__/
+# Filter lists converted by scripts/adblock-lists.sh.
+/app/adblock/data/
+# DMGs made by scripts/package-dmg.sh.
+/dist/
+# Bro for iPhone: the Xcode project and Info.plist XcodeGen makes from
+# ios/project.yml, and the builds.
+/ios/Bro.xcodeproj/
+/ios/Bro/Info.plist
+/ios/Bro/Bro.entitlements
+/ios/.build/
+/ios/Packages/*/.build/
+/ios/Packages/*/.swiftpm/
+/ios/Bro/Resources/Blocklists/
+.bro-public-export

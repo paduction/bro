@@ -1,0 +1,73 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Bro <contact@browith.me>
+Date: Wed, 28 Oct 2026 15:00:02 +0100
+Subject: [PATCH] =?UTF-8?q?Dispositions=20:=20=E2=8C=83=E2=8C=98L=20(Fen?=
+ =?UTF-8?q?=C3=AAtre=20=E2=80=BA=20Dispositions=E2=80=A6)=20et=20=E2=8C=83?=
+ =?UTF-8?q?=E2=87=A71=E2=80=A69?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+
+diff --git a/chrome/app/chrome_command_ids.h b/chrome/app/chrome_command_ids.h
+index 08c4003841dd5..30f45f716ff53 100644
+--- a/chrome/app/chrome_command_ids.h
++++ b/chrome/app/chrome_command_ids.h
+@@ -101,7 +101,10 @@
+ #define IDC_BRO_SEND_TO_SCREEN_9        34819
+ #define IDC_BRO_FULLSCREEN_ON_SCREEN_1  34821
+ #define IDC_BRO_FULLSCREEN_ON_SCREEN_9  34829
+-#define IDC_BRO_LAST                    34829
++#define IDC_BRO_LAYOUTS                 34830
++#define IDC_BRO_LAYOUT_1                34831
++#define IDC_BRO_LAYOUT_9                34839
++#define IDC_BRO_LAST                    34839
+ #define IDC_TOGGLE_VERTICAL_TABS        34058
+ #define IDC_VERTICAL_TABS_SEND_FEEDBACK 34059
+ #define IDC_TOGGLE_VERTICAL_TABS_EXPAND_ON_HOVER 34060
+diff --git a/chrome/browser/global_keyboard_shortcuts_mac.mm b/chrome/browser/global_keyboard_shortcuts_mac.mm
+index 8b56839383d76..dc143e6318f25 100644
+--- a/chrome/browser/global_keyboard_shortcuts_mac.mm
++++ b/chrome/browser/global_keyboard_shortcuts_mac.mm
+@@ -144,6 +144,16 @@ CommandForKeyEventResult ShortcutCommand(int cmd) {
+       {true,  false, true,  true,  kVK_ANSI_7,            IDC_BRO_FULLSCREEN_ON_SCREEN_1 + 6},
+       {true,  false, true,  true,  kVK_ANSI_8,            IDC_BRO_FULLSCREEN_ON_SCREEN_1 + 7},
+       {true,  false, true,  true,  kVK_ANSI_9,            IDC_BRO_FULLSCREEN_ON_SCREEN_1 + 8},
++      // ⌃⇧1…9: layout N (⌃⌘L, the layouts, is in the Window menu).
++      {false, true,  true,  false, kVK_ANSI_1,            IDC_BRO_LAYOUT_1},
++      {false, true,  true,  false, kVK_ANSI_2,            IDC_BRO_LAYOUT_1 + 1},
++      {false, true,  true,  false, kVK_ANSI_3,            IDC_BRO_LAYOUT_1 + 2},
++      {false, true,  true,  false, kVK_ANSI_4,            IDC_BRO_LAYOUT_1 + 3},
++      {false, true,  true,  false, kVK_ANSI_5,            IDC_BRO_LAYOUT_1 + 4},
++      {false, true,  true,  false, kVK_ANSI_6,            IDC_BRO_LAYOUT_1 + 5},
++      {false, true,  true,  false, kVK_ANSI_7,            IDC_BRO_LAYOUT_1 + 6},
++      {false, true,  true,  false, kVK_ANSI_8,            IDC_BRO_LAYOUT_1 + 7},
++      {false, true,  true,  false, kVK_ANSI_9,            IDC_BRO_LAYOUT_1 + 8},
+       {true,  true,  false, false, kVK_ANSI_RightBracket, IDC_SELECT_NEXT_TAB},
+       {true,  true,  false, false, kVK_ANSI_LeftBracket,  IDC_SELECT_PREVIOUS_TAB},
+       {false, false, true,  false, kVK_PageDown,          IDC_SELECT_NEXT_TAB},
+diff --git a/chrome/browser/ui/cocoa/main_menu_builder.mm b/chrome/browser/ui/cocoa/main_menu_builder.mm
+index 9dda020a637c0..9fb127e68f136 100644
+--- a/chrome/browser/ui/cocoa/main_menu_builder.mm
++++ b/chrome/browser/ui/cocoa/main_menu_builder.mm
+@@ -518,6 +518,20 @@
+           .Build();
+   // clang-format on
+   nsapp.windowsMenu = item.submenu;
++  // Bro: its layouts (IDC_BRO_LAYOUTS, run by the window's sidebar), ⌃⌘L,
++  // after "Nommer la fenêtre…".
++  if (!is_pwa) {
++    NSMenuItem* layouts = [[NSMenuItem alloc]
++        initWithTitle:base::SysUTF16ToNSString(bro::Tr(u"Dispositions…"))
++               action:@selector(commandDispatch:)
++        keyEquivalent:@"l"];
++    layouts.keyEquivalentModifierMask =
++        NSEventModifierFlagCommand | NSEventModifierFlagControl;
++    layouts.tag = IDC_BRO_LAYOUTS;
++    const NSInteger name = [item.submenu indexOfItemWithTag:IDC_NAME_WINDOW];
++    [item.submenu insertItem:layouts atIndex:name >= 0 ? name + 1 : 3];
++  }
++
+   return item;
+ }
+ 

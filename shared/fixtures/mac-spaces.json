@@ -1,0 +1,44 @@
+{
+  "comment": "The Mac's bro.spaces and bro.favorites prefs (spaces_prefs.cc, favorites.cc), as Bro for iPhone must read them. Kept in step with the Mac's format.",
+  "spaces": [
+    {
+      "id": "6f1c2a9e-4b3d-4e8a-9c1f-0a2b3c4d5e6f",
+      "name": "Perso",
+      "hue": 295,
+      "icon": "",
+      "partition": "",
+      "intensity": 1,
+      "search": "",
+      "own_favorites": false,
+      "pinned": [
+        {
+          "id": "f1",
+          "title": "Voyage à Lisbonne",
+          "folder": true,
+          "expanded": true,
+          "children": [
+            {"id": "p2", "title": "Vols Paris → Lisbonne", "url": "https://www.skyscanner.fr/"},
+            {"id": "p3", "title": "Appartement · Alfama", "url": "https://www.airbnb.fr/", "renamed": true}
+          ]
+        },
+        {"id": "p1", "title": "Banque", "url": "https://www.revolut.com/"}
+      ]
+    },
+    {
+      "id": "8a7b6c5d-4e3f-4a1b-8c9d-0e1f2a3b4c5d",
+      "name": "Travail",
+      "hue": 250,
+      "icon": "briefcase",
+      "partition": "8a7b6c5d-4e3f-4a1b-8c9d-0e1f2a3b4c5d",
+      "intensity": 2,
+      "search": "duckduckgo.com",
+      "own_favorites": false,
+      "pinned": []
+    }
+  ],
+  "favorites": [
+    {"id": "fa1", "title": "Gmail", "url": "https://mail.google.com/", "size": "xl", "space": ""},
+    {"id": "fa2", "title": "Agenda", "url": "https://calendar.google.com/", "size": "n", "space": ""},
+    {"id": "fa3", "title": "Linear", "url": "https://linear.app/", "size": "w", "space": "8a7b6c5d-4e3f-4a1b-8c9d-0e1f2a3b4c5d"}
+  ]
+}

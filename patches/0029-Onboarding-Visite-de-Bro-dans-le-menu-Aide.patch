@@ -1,0 +1,101 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Bro <contact@browith.me>
+Date: Tue, 27 Oct 2026 10:17:50 +0100
+Subject: [PATCH] =?UTF-8?q?Onboarding=20:=20=C2=AB=20Visite=20de=20Bro=20?=
+ =?UTF-8?q?=C2=BB=20dans=20le=20menu=20Aide?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+En tête du menu Aide, « Visite de Bro » (IDC_BRO_ONBOARDING, 34807) rouvre
+l'onboarding, par la barre latérale de la fenêtre comme les autres
+commandes de Bro (//bro/browser/ui:command_bar_hook). Le titre suit la
+langue de Bro (//bro/browser/ui:strings).
+
+diff --git a/chrome/app/chrome_command_ids.h b/chrome/app/chrome_command_ids.h
+index 1b4a6a47e362b..ed02072d05c9e 100644
+--- a/chrome/app/chrome_command_ids.h
++++ b/chrome/app/chrome_command_ids.h
+@@ -93,6 +93,7 @@
+ #define IDC_BRO_MOVE_TO_NEW_WINDOW      34804
+ #define IDC_BRO_NEW_SPACE               34805
+ #define IDC_BRO_RESOURCES               34806
++#define IDC_BRO_ONBOARDING              34807
+ #define IDC_BRO_SEND_TO_SCREEN_1        34811
+ #define IDC_BRO_SEND_TO_SCREEN_9        34819
+ #define IDC_BRO_FULLSCREEN_ON_SCREEN_1  34821
+diff --git a/chrome/browser/ui/cocoa/BUILD.gn b/chrome/browser/ui/cocoa/BUILD.gn
+index 67df703c02022..b93225cb87163 100644
+--- a/chrome/browser/ui/cocoa/BUILD.gn
++++ b/chrome/browser/ui/cocoa/BUILD.gn
+@@ -118,6 +118,7 @@ source_set("cocoa") {
+   public_deps = [ "//chrome/browser/ui:browser_live_tab_context" ]
+ 
+   deps = [
++    "//bro/browser/ui:strings",
+     "//chrome/app:command_ids",
+     "//chrome/app/theme:chrome_unscaled_resources_grit",
+     "//chrome/browser:app_controller_mac",
+diff --git a/chrome/browser/ui/cocoa/main_menu_builder.mm b/chrome/browser/ui/cocoa/main_menu_builder.mm
+index 5e507eb268a57..237c0f2ac79a1 100644
+--- a/chrome/browser/ui/cocoa/main_menu_builder.mm
++++ b/chrome/browser/ui/cocoa/main_menu_builder.mm
+@@ -9,6 +9,8 @@
+ #include "base/feature_list.h"
+ #include "base/i18n/rtl.h"
+ #include "base/mac/mac_util.h"
++#include "base/strings/sys_string_conversions.h"
++#include "bro/browser/ui/bro_strings.h"
+ #include "build/branding_buildflags.h"
+ #include "chrome/app/chrome_command_ids.h"
+ #include "chrome/browser/browser_features.h"
+@@ -605,6 +607,16 @@
+           .Build();
+   // clang-format on
+ 
++  // Bro: its onboarding, to see it again (IDC_BRO_ONBOARDING, run by the
++  // window's sidebar).
++  NSMenuItem* tour = [[NSMenuItem alloc]
++      initWithTitle:base::SysUTF16ToNSString(bro::Tr(u"Visite de Bro"))
++             action:@selector(commandDispatch:)
++      keyEquivalent:@""];
++  tour.tag = IDC_BRO_ONBOARDING;
++  [item.submenu insertItem:tour atIndex:0];
++  [item.submenu insertItem:[NSMenuItem separatorItem] atIndex:1];
++
+   nsapp.helpMenu = item.submenu;
+   return item;
+ }
+diff --git a/chrome/browser/ui/startup/first_run_service.cc b/chrome/browser/ui/startup/first_run_service.cc
+index 0ab672afcd6f8..6d931cee17127 100644
+--- a/chrome/browser/ui/startup/first_run_service.cc
++++ b/chrome/browser/ui/startup/first_run_service.cc
+@@ -34,7 +34,7 @@
+ #include "content/public/browser/browser_thread.h"
+ 
+ namespace {
+-bool IsFirstRunEligibleProfile(Profile* profile) {
++[[maybe_unused]] bool IsFirstRunEligibleProfile(Profile* profile) {
+   if (profile->IsOffTheRecord()) {
+     return false;
+   }
+@@ -48,7 +48,7 @@ bool IsFirstRunEligibleProfile(Profile* profile) {
+   return true;
+ }
+ 
+-bool IsFirstRunEligibleProcess() {
++[[maybe_unused]] bool IsFirstRunEligibleProcess() {
+   if (!first_run::IsChromeFirstRun()) {
+     return false;
+   }
+@@ -310,6 +310,8 @@ FirstRunServiceFactory::BuildServiceInstanceForBrowserContext(
+ // Helpers ---------------------------------------------------------------------
+ 
+ bool ShouldOpenFirstRun(Profile* profile) {
+-  return IsFirstRunEligibleProcess() && IsFirstRunEligibleProfile(profile) &&
+-         !IsFirstRunMarkedFinishedInPrefs();
++  // Bro: its own onboarding (//bro/browser/ui:onboarding) replaces
++  // Chromium's first run, a Google account sign-in intro in the profile
++  // picker window, which would also keep the onboarding from showing.
++  return false;
+ }

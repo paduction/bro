@@ -1,0 +1,111 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Bro <contact@browith.me>
+Date: Mon, 26 Oct 2026 12:16:14 +0100
+Subject: [PATCH] Style : champ d'adresse et bouton d'extensions de la maquette
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Le champ d'adresse montre le domaine seul, sans icône sur une page sûre (les
+avertissements restent ailleurs), à 10 px du bord ; le bouton d'extensions
+prend l'icône de la maquette dans son état ordinaire.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
+diff --git a/chrome/browser/ui/extensions/BUILD.gn b/chrome/browser/ui/extensions/BUILD.gn
+index 3d8c9c3f2f97e..fad009bad88d7 100644
+--- a/chrome/browser/ui/extensions/BUILD.gn
++++ b/chrome/browser/ui/extensions/BUILD.gn
+@@ -185,6 +185,7 @@ source_set("impl") {
+     "upload_extension_to_account_dialog.cc",
+   ]
+   deps = [
++    "//bro/browser/ui/vector_icons",
+     ":extension_post_install_dialog",
+     ":extensions",
+     "//chrome/app:generated_resources",
+diff --git a/chrome/browser/ui/extensions/extensions_toolbar_view_model.cc b/chrome/browser/ui/extensions/extensions_toolbar_view_model.cc
+index c767aa4c96829..f246fcb204075 100644
+--- a/chrome/browser/ui/extensions/extensions_toolbar_view_model.cc
++++ b/chrome/browser/ui/extensions/extensions_toolbar_view_model.cc
+@@ -7,6 +7,7 @@
+ #include <algorithm>
+ 
+ #include "base/containers/span.h"
++#include "bro/browser/ui/vector_icons/vector_icons.h"
+ #include "base/strings/utf_string_conversions.h"
+ #include "build/build_config.h"
+ #include "chrome/browser/extensions/extension_tab_util.h"
+@@ -173,9 +174,9 @@ const gfx::VectorIcon& ExtensionsToolbarViewModel::GetToolbarButtonIcon(
+     ExtensionsToolbarButtonState state) {
+   switch (state) {
+     case ExtensionsToolbarButtonState::kDefault:
+-      return features::IsRoundedIconsEnabled()
+-                 ? vector_icons::kChromeExtensionIcon
+-                 : vector_icons::kExtensionChromeRefreshOldIcon;
++      // Bro: the design's extensions button (the other states keep
++      // Chromium's icons: they tell about site access).
++      return bro::kExtensionsIcon;
+     case ExtensionsToolbarButtonState::kAllExtensionsBlocked:
+       return features::IsRoundedIconsEnabled()
+                  ? vector_icons::kChromeExtensionOffIcon
+diff --git a/chrome/browser/ui/toolbar/chrome_location_bar_model_delegate.cc b/chrome/browser/ui/toolbar/chrome_location_bar_model_delegate.cc
+index 321aabc9b2bfd..9d059d5b16114 100644
+--- a/chrome/browser/ui/toolbar/chrome_location_bar_model_delegate.cc
++++ b/chrome/browser/ui/toolbar/chrome_location_bar_model_delegate.cc
+@@ -89,6 +89,11 @@ bool ChromeLocationBarModelDelegate::ShouldPreventElision() {
+   return net::IsCertStatusError(GetVisibleSecurityState()->cert_status);
+ }
+ 
++bool ChromeLocationBarModelDelegate::ShouldTrimDisplayUrlAfterHostName()
++    const {
++  return true;
++}
++
+ bool ChromeLocationBarModelDelegate::ShouldDisplayURL() const {
+   // Note: The order here is important.
+   // - The WebUI test must come before the extension scheme test because there
+diff --git a/chrome/browser/ui/toolbar/chrome_location_bar_model_delegate.h b/chrome/browser/ui/toolbar/chrome_location_bar_model_delegate.h
+index b4d971dbff35f..d863da28f6c69 100644
+--- a/chrome/browser/ui/toolbar/chrome_location_bar_model_delegate.h
++++ b/chrome/browser/ui/toolbar/chrome_location_bar_model_delegate.h
+@@ -38,6 +38,9 @@ class ChromeLocationBarModelDelegate : public LocationBarModelDelegate {
+   bool GetURL(GURL* url) const override;
+   bool ShouldPreventElision() override;
+   bool ShouldDisplayURL() const override;
++  // Bro: the address field shows the domain alone (design); the full URL
++  // shows while editing.
++  bool ShouldTrimDisplayUrlAfterHostName() const override;
+   security_state::SecurityLevel GetSecurityLevel() const override;
+   net::CertStatus GetCertStatus() const override;
+   std::unique_ptr<security_state::VisibleSecurityState>
+diff --git a/chrome/browser/ui/views/location_bar/location_bar_view.cc b/chrome/browser/ui/views/location_bar/location_bar_view.cc
+index 629556b5f9f5e..7df15d74832c7 100644
+--- a/chrome/browser/ui/views/location_bar/location_bar_view.cc
++++ b/chrome/browser/ui/views/location_bar/location_bar_view.cc
+@@ -870,6 +870,14 @@ void LocationBarView::Layout(PassKey) {
+         GetLayoutConstant(LayoutConstant::kLocationBarKeywordInputTextIndent);
+   }
+ 
++  // Bro: a secure page shows its domain alone, 10 px from the edge (design).
++  const bool bro_domain_alone =
++      bro::IsToolbarInSidebar(this) && !ShouldShowKeywordBubble() &&
++      GetLocationBarModel()->GetSecurityLevel() == security_state::SECURE;
++  if (bro_domain_alone) {
++    text_left -= 5;
++  }
++
+   LocationBarLayout leading_decorations(LocationBarLayout::Position::kLeftEdge,
+                                         text_left);
+   LocationBarLayout trailing_decorations(
+@@ -912,6 +920,10 @@ void LocationBarView::Layout(PassKey) {
+     leading_decorations.AddDecoration(
+         vertical_padding, location_height, false, kLeadingDecorationMaxFraction,
+         /*intra_item_padding=*/0, icon_left, location_icon_view_);
++  } else if (bro_domain_alone) {
++    // Bro: a secure page shows its domain alone (design); the icon stays for
++    // the others, with their warnings.
++    location_icon_view_->SetVisible(false);
+   } else if (!ShouldChipOverrideLocationIcon()) {
+     location_icon_view_->SetVisible(true);
+     leading_decorations.AddDecoration(vertical_padding, location_height, false,

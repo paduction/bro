@@ -1,0 +1,106 @@
+# Bro for iPhone. XcodeGen makes Bro.xcodeproj from this file (not committed):
+# scripts/ios-build.sh runs it.
+name: Bro
+options:
+  bundleIdPrefix: app.bro
+  deploymentTarget:
+    iOS: "26.0"
+  createIntermediateGroups: true
+  developmentLanguage: fr
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    DEVELOPMENT_TEAM: 8QBKXJWZN4
+    MARKETING_VERSION: "1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    ENABLE_USER_SCRIPT_SANDBOXING: YES
+packages:
+  BroKit:
+    path: Packages/BroKit
+targets:
+  Bro:
+    type: application
+    platform: iOS
+    sources:
+      - path: Bro
+        excludes:
+          - "Resources/Blocklists"
+          - "Resources/SiteIcons"
+      # The blocker's lists (scripts/ios-adblock-lists.sh), as a folder.
+      - path: Bro/Resources/Blocklists
+        type: folder
+        buildPhase: resources
+      # The demo and onboarding sites' icons, before the site gives its own.
+      - path: Bro/Resources/SiteIcons
+        type: folder
+        buildPhase: resources
+    dependencies:
+      - package: BroKit
+        product: BroKit
+      - package: BroKit
+        product: BroSync
+    # iCloud, for syncing with the Mac (docs/SYNC.md); its notifications
+    # bring the Mac's changes in seconds.
+    entitlements:
+      path: Bro/Bro.entitlements
+      properties:
+        com.apple.developer.icloud-container-identifiers: [iCloud.app.bro.Bro]
+        com.apple.developer.icloud-services: [CloudKit]
+        aps-environment: development
+    info:
+      path: Bro/Info.plist
+      properties:
+        CFBundleDisplayName: Bro
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        # French on a phone in French, else English (as on the Mac). The code
+        # has the French texts; Resources/Localizable.xcstrings, the English.
+        CFBundleDevelopmentRegion: en
+        CFBundleLocalizations: [fr, en]
+        UILaunchScreen: {}
+        # 120 images a second where the screen can (else iOS keeps to 60).
+        CADisableMinimumFrameDurationOnPhone: true
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+        ITSAppUsesNonExemptEncryption: false
+        # Downloads show in the Files app (On my iPhone › Bro).
+        UIFileSharingEnabled: true
+        UIBackgroundModes: [audio, remote-notification]
+        UIAppFonts: [Sora.ttf]
+        LSSupportsOpeningDocumentsInPlace: true
+        # What iOS says when a site asks for the camera, the microphone or the
+        # place, or an image goes to Photos (French: InfoPlist.xcstrings).
+        # Without them, WebKit refuses the site at once.
+        NSCameraUsageDescription: "A website you opened wants to use the camera, for a call or a photo. Bro asks you for each site."
+        NSMicrophoneUsageDescription: "A website you opened wants to use the microphone, for a call or a recording. Bro asks you for each site."
+        NSLocationWhenInUseUsageDescription: "A website you opened wants to know where you are, for a map or places nearby. Bro asks you for each site."
+        NSPhotoLibraryAddUsageDescription: "To save the images you choose on a web page to your photos."
+        # A browser opens any site, http ones included.
+        NSAppTransportSecurity:
+          NSAllowsArbitraryLoadsInWebContent: true
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.bro.Bro
+        TARGETED_DEVICE_FAMILY: "1"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        CODE_SIGN_STYLE: Automatic
+  BroUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: BroUITests
+    dependencies:
+      - target: Bro
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.bro.BroUITests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: Bro
+schemes:
+  Bro:
+    build:
+      targets:
+        Bro: all
+        BroUITests: [test]
+    test:
+      targets:
+        - BroUITests

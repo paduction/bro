@@ -1,0 +1,137 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Bro <contact@browith.me>
+Date: Sun, 25 Oct 2026 17:10:21 +0100
+Subject: [PATCH] Style : champ d'adresse du design system
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Dans la barre latérale, le champ d'adresse est une rangée et non une
+pastille : rayon de 8 px, fond translucide même pendant la saisie, pas de
+double teinte derrière le texte. L'étoile des favoris Chromium disparaît
+(épinglés et favoris Bro la remplacent ; Cmd+D fonctionne toujours).
+
+diff --git a/chrome/browser/ui/views/bookmarks/BUILD.gn b/chrome/browser/ui/views/bookmarks/BUILD.gn
+index 741ad327c78ed..b43a63077dc3f 100644
+--- a/chrome/browser/ui/views/bookmarks/BUILD.gn
++++ b/chrome/browser/ui/views/bookmarks/BUILD.gn
+@@ -89,6 +89,7 @@ source_set("impl") {
+   }
+ 
+   deps = [
++    "//bro/browser/ui:sidebar_state",
+     ":bookmarks",
+     "//chrome/app:command_ids",
+     "//chrome/app/vector_icons",
+diff --git a/chrome/browser/ui/views/bookmarks/bookmark_page_action_controller.cc b/chrome/browser/ui/views/bookmarks/bookmark_page_action_controller.cc
+index 565c1eaec2070..c75cf005a596b 100644
+--- a/chrome/browser/ui/views/bookmarks/bookmark_page_action_controller.cc
++++ b/chrome/browser/ui/views/bookmarks/bookmark_page_action_controller.cc
+@@ -4,6 +4,8 @@
+ 
+ #include "chrome/browser/ui/views/bookmarks/bookmark_page_action_controller.h"
+ 
++#include "bro/browser/ui/sidebar_state.h"
++
+ #include "base/functional/bind.h"
+ #include "chrome/browser/defaults.h"
+ #include "chrome/browser/ui/actions/chrome_action_id.h"
+@@ -109,7 +111,8 @@ void BookmarkPageActionController::UpdatePageActionVisibility() {
+ 
+ bool BookmarkPageActionController::ShouldShowPageAction() const {
+   const auto& url = tab().GetContents()->GetLastCommittedURL();
+-  return browser_defaults::bookmarks_enabled &&
++  // Bro: pinned sites and favorites take the star's place (Cmd+D still works).
++  return bro::ShowsBookmarkStar() && browser_defaults::bookmarks_enabled &&
+          edit_bookmarks_enabled_.GetValue() && url.is_valid() && !IsNTPUrl(url);
+ }
+ 
+diff --git a/chrome/browser/ui/views/location_bar/BUILD.gn b/chrome/browser/ui/views/location_bar/BUILD.gn
+index b58241b75d083..ecdc90a2ee93a 100644
+--- a/chrome/browser/ui/views/location_bar/BUILD.gn
++++ b/chrome/browser/ui/views/location_bar/BUILD.gn
+@@ -71,6 +71,8 @@ source_set("impl") {
+   sources = []
+   public = []
+   deps = [
++    "//bro/browser/ui:design_tokens",
++    "//bro/browser/ui:sidebar_state",
+     ":icon_label_bubble",
+     ":location_bar",
+     "//chrome/browser:defaults",
+diff --git a/chrome/browser/ui/views/location_bar/location_bar_view.cc b/chrome/browser/ui/views/location_bar/location_bar_view.cc
+index a6921243f5286..629556b5f9f5e 100644
+--- a/chrome/browser/ui/views/location_bar/location_bar_view.cc
++++ b/chrome/browser/ui/views/location_bar/location_bar_view.cc
+@@ -4,6 +4,9 @@
+ 
+ #include "chrome/browser/ui/views/location_bar/location_bar_view.h"
+ 
++#include "bro/browser/ui/bro_design_tokens.h"
++#include "bro/browser/ui/sidebar_state.h"
++
+ #include <algorithm>
+ #include <memory>
+ #include <ranges>
+@@ -575,8 +578,8 @@ int LocationBarView::GetBorderRadius() const {
+ 
+ // static
+ int LocationBarView::ComputeBorderRadius(gfx::Size size) {
+-  return ChromeLayoutProvider::Get()->GetCornerRadiusMetric(
+-      views::Emphasis::kMaximum, size);
++  // Bro: the address field is a sidebar row, not a pill (design system: 8 px).
++  return std::min(bro::tokens::kRadiusAddressField, size.height() / 2);
+ }
+ 
+ // static
+@@ -969,8 +972,9 @@ void LocationBarView::Layout(PassKey) {
+   add_trailing_decoration(clear_all_button_, /*intra_item_padding=*/0,
+                           /*edge_padding=*/trailing_decorations_edge_padding);
+ 
+-  // Perform layout.
+-  int entry_width = width();
++  // Perform layout. Bro: a view of its own sits over the right end.
++  const int bro_trailing = bro::AddressFieldTrailingSpace(this);
++  int entry_width = width() - bro_trailing;
+ 
+   // Use the unelided omnibox width as the `reserved_width` so preferred size
+   // calculations of decorations are calculated to maximize this constraint.
+@@ -993,9 +997,10 @@ void LocationBarView::Layout(PassKey) {
+   int available_width = entry_width - location_needed_width;
+   // The bounds must be wide enough for all the decorations to fit, so if
+   // |entry_width| is negative, enlarge by the necessary extra space.
+-  gfx::Rect location_bounds(0, vertical_padding,
+-                            std::max(width(), width() - entry_width),
+-                            location_height);
++  gfx::Rect location_bounds(
++      0, vertical_padding,
++      std::max(width() - bro_trailing, width() - bro_trailing - entry_width),
++      location_height);
+   leading_decorations.LayoutPass3(&location_bounds, &available_width);
+   trailing_decorations.LayoutPass3(&location_bounds, &available_width);
+ 
+@@ -1525,7 +1530,10 @@ void LocationBarView::RefreshBackground() {
+       color_provider->GetColor(kColorLocationBarBackgroundHovered);
+ 
+   background_color_ = gfx::Tween::ColorValueBetween(opacity, normal, hovered);
+-  if (is_caret_visible) {
++  if (is_caret_visible && bro::IsToolbarInSidebar(this)) {
++    // Bro: the sidebar's address field stays translucent while typing.
++    background_color_ = hovered;
++  } else if (is_caret_visible) {
+     // Match the background color to the popup if the Omnibox is visibly
+     // focused.
+     background_color_ =
+@@ -1564,7 +1572,11 @@ void LocationBarView::RefreshBackground() {
+ 
+   // Keep the views::Textfield in sync. It needs an opaque background to
+   // correctly enable subpixel AA.
+-  omnibox_view_->SetBackgroundColor(background_color_);
++  // Bro: the address field is translucent; painting the same translucent
++  // color again behind the text would darken it.
++  omnibox_view_->SetBackgroundColor(
++      SkColorGetA(background_color_) == SK_AlphaOPAQUE ? background_color_
++                                                       : SK_ColorTRANSPARENT);
+ 
+   // The divider between indicators and request chips should have the same color
+   // as the omnibox.

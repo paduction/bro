@@ -1,0 +1,23 @@
+# The focus mode (focus_session.h): its session and timer, and what Chromium
+# asks it (notifications held, distracting sites blocked).
+
+source_set("focus") {
+  sources = [
+    "focus_hooks.cc",
+    "focus_hooks.h",
+    "focus_session.cc",
+    "focus_session.h",
+  ]
+  deps = [
+    "//base",
+    "//bro/browser/ui:strings",
+    "//chrome/browser/notifications",
+    "//components/pref_registry",
+    "//components/prefs",
+    "//components/user_prefs",
+    "//content/public/browser",
+    "//net",
+    "//ui/message_center/public/cpp",
+    "//url",
+  ]
+}

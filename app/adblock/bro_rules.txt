@@ -1,0 +1,8 @@
+! Bro's own rules, on top of EasyList, EasyPrivacy and Liste FR.
+! Same syntax (Adblock Plus / uBlock Origin); scriptlets are Bro's
+! (app/adblock/scriptlets.js).
+!
+! YouTube: ads inside the video come with the page's data, not from an ad
+! server Bro could block. bro-youtube removes them from that data and skips
+! any that still play.
+youtube.com,youtube-nocookie.com##+js(bro-youtube)

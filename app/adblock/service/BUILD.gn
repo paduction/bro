@@ -1,0 +1,16 @@
+# The filter compiler's utility process, linked in //chrome/utility.
+source_set("service") {
+  sources = [
+    "filter_compiler_service.cc",
+    "filter_compiler_service.h",
+  ]
+  public_deps = [
+    "//bro/adblock/mojom",
+    "//mojo/public/cpp/base",
+    "//mojo/public/cpp/bindings",
+  ]
+  deps = [
+    "//base",
+    "//bro/adblock/compiler",
+  ]
+}

@@ -1,0 +1,214 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Bro <contact@browith.me>
+Date: Mon, 26 Oct 2026 23:52:29 +0100
+Subject: [PATCH] =?UTF-8?q?PiP=20:=20Agrandir,=20la=20vid=C3=A9o=20en=20gr?=
+ =?UTF-8?q?and=20ou=20en=20plein=20=C3=A9cran=20sur=20un=20=C3=A9cran?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+
+diff --git a/chrome/browser/ui/views/overlay/video_overlay_window_views.cc b/chrome/browser/ui/views/overlay/video_overlay_window_views.cc
+index c01730ae5ecaf..0272c517ed56b 100644
+--- a/chrome/browser/ui/views/overlay/video_overlay_window_views.cc
++++ b/chrome/browser/ui/views/overlay/video_overlay_window_views.cc
+@@ -482,6 +482,9 @@ gfx::Rect VideoOverlayWindowViews::CalculateAndUpdateWindowBounds() {
+     bar.AdjustToFit(work_area);
+     return bar;
+   }
++  if (bro_large_display_ != display::kInvalidDisplayId) {
++    return BroLargeBounds();
++  }
+ 
+   const gfx::Rect bounds = GetBounds();
+ 
+@@ -584,6 +587,9 @@ gfx::Size VideoOverlayWindowViews::GetMaximumSize() const {
+   if (bro_audio_mode_) {
+     return kBroAudioSize;
+   }
++  if (bro_large_display_ != display::kInvalidDisplayId) {
++    return BroLargeBounds().size();
++  }
+   return max_size_;
+ }
+ 
+@@ -1424,18 +1430,28 @@ void VideoOverlayWindowViews::SetUpViews() {
+       base::BindRepeating(&VideoOverlayWindowViews::CloseAndPauseIfAvailable,
+                           base::Unretained(this));
+   if (bro::HasPipNewWindowHandler()) {
+-    // The page in full screen on the PiP window's screen (drag it there
+-    // first).
+-    bro_actions.fullscreen = base::BindRepeating(
+-        [](VideoOverlayWindowViews* overlay) {
+-          if (overlay->GetController()) {
++    // "Agrandir": the video large on that screen (this window, enlarged),
++    // or in full screen there (the video's own, in its page).
++    bro_actions.show_on = base::BindRepeating(
++        [](VideoOverlayWindowViews* overlay, int64_t display_id, bool full) {
++          if (!full) {
++            overlay->BroShowLarge(display_id);
++            return;
++          }
++          display::Display display;
++          if (overlay->GetController() &&
++              display::Screen::Get()->GetDisplayWithDisplayId(display_id,
++                                                              &display)) {
+             bro::OpenPipVideoInNewWindow(
+-                overlay->GetController()->GetWebContents(),
+-                overlay->GetBounds(), /*fullscreen=*/true);
++                overlay->GetController()->GetWebContents(), display.bounds(),
++                /*fullscreen=*/true);
+           }
+         },
+         base::Unretained(this));
+   }
++  bro_actions.to_pip = base::BindRepeating(
++      &VideoOverlayWindowViews::BroShowLarge, base::Unretained(this),
++      display::kInvalidDisplayId);
+   bro_actions.audio_mode = base::BindRepeating(
+       &VideoOverlayWindowViews::BroSetAudioMode, base::Unretained(this));
+   bro_actions.seek = base::BindRepeating(
+@@ -1466,7 +1482,7 @@ void VideoOverlayWindowViews::SetUpViews() {
+       controls_container_view_->AddChildView(std::move(back_to_tab_button));
+   // Development aid: --bro-pip-audio-test shrinks the PiP to the bar after
+   // 2 s (=back: then back to the video 3 s later; =controls: no bar, the
+-  // video's controls kept shown).
++  // video's controls kept shown; =large / =menu: see below).
+   if (const base::CommandLine* command_line =
+           base::CommandLine::ForCurrentProcess();
+       command_line->HasSwitch("bro-pip-audio-test")) {
+@@ -1474,6 +1490,28 @@ void VideoOverlayWindowViews::SetUpViews() {
+         command_line->GetSwitchValueASCII("bro-pip-audio-test");
+     if (test == "controls") {
+       force_controls_visible_ = true;
++    } else if (test == "large" || test == "menu") {
++      // =large: the large video on this screen; =menu: "Agrandir"'s menu.
++      base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(
++          FROM_HERE,
++          base::BindOnce(
++              [](base::WeakPtr<VideoOverlayWindowViews> overlay, bool menu) {
++                if (!overlay) {
++                  return;
++                }
++                if (menu) {
++                  overlay->force_controls_visible_ = true;
++                  overlay->UpdateControlsVisibility(true, false);
++                  overlay->bro_controls_->ShowScreenMenuForTest();
++                  return;
++                }
++                overlay->BroShowLarge(
++                    display::Screen::Get()
++                        ->GetDisplayMatching(overlay->GetBounds())
++                        .id());
++              },
++              weak_factory_.GetWeakPtr(), test == "menu"),
++          base::Seconds(2));
+     } else {
+       base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(
+           FROM_HERE,
+@@ -1668,7 +1706,7 @@ void VideoOverlayWindowViews::OnUpdateControlsBounds() {
+                                 GetBounds().width(), 3);
+   bro_controls_->SetHasNextTrack(show_next_track_button_ ||
+                                  show_next_slide_button_);
+-  if (bro_audio_mode_) {
++  if (bro_audio_mode_ || bro_large_display_ != display::kInvalidDisplayId) {
+     vc_controls_container_view_->SetVisible(false);
+     playback_controls_container_view_->SetVisible(false);
+     return;
+@@ -1886,10 +1924,72 @@ void VideoOverlayWindowViews::OnUpdateControlsBounds() {
+                                          !is_live_);
+ }
+ 
++gfx::Rect VideoOverlayWindowViews::BroLargeBounds() const {
++  // The prototype's large video: as wide as its screen less 240 px (1600 at
++  // most), centered below the menu bar, raised by 24 px; at the video's
++  // aspect ratio, shorter than the screen.
++  display::Display display;
++  if (!display::Screen::Get()->GetDisplayWithDisplayId(bro_large_display_,
++                                                       &display)) {
++    return GetWindowBoundsInScreen();
++  }
++  const gfx::Rect screen = display.bounds();
++  const gfx::Rect area = display.work_area();
++  const double aspect =
++      natural_size_.IsEmpty()
++          ? 16.0 / 9
++          : natural_size_.width() / static_cast<double>(natural_size_.height());
++  int width = std::min(screen.width() - 240, 1600);
++  int height = static_cast<int>(width / aspect);
++  const int max_height = area.height() - 80;
++  if (height > max_height) {
++    height = max_height;
++    width = static_cast<int>(height * aspect);
++  }
++  const int top = area.y() - screen.y();
++  return gfx::Rect(
++      screen.x() + (screen.width() - width) / 2,
++      std::max(area.y(),
++               screen.y() + top + (screen.height() - top - height) / 2 - 24),
++      width, height);
++}
++
++void VideoOverlayWindowViews::BroShowLarge(int64_t display_id) {
++  if (!native_widget() ||
++      (display_id == bro_large_display_ &&
++       display_id == display::kInvalidDisplayId)) {
++    return;
++  }
++  if (bro_audio_mode_) {
++    BroSetAudioMode(false);
++  }
++  if (bro_large_display_ == display::kInvalidDisplayId) {
++    bro_small_bounds_ = GetBounds();
++  }
++  bro_large_display_ = display_id;
++  const bool large = display_id != display::kInvalidDisplayId;
++  bro_controls_->SetLargeMode(large);
++  // The large video keeps its controls on screen.
++  if (large) {
++    force_controls_visible_ = true;
++  } else {
++    force_controls_visible_.reset();
++  }
++  OnSizeConstraintsChanged();
++  SetBounds(large ? BroLargeBounds() : bro_small_bounds_);
++  // Its screen chosen, the numbers follow.
++  bro_controls_->SetLargeMode(large);
++  UpdateControlsVisibility(true, /*should_animate=*/false);
++  OnUpdateControlsBounds();
++}
++
+ void VideoOverlayWindowViews::BroSetAudioMode(bool audio) {
+   if (audio == bro_audio_mode_ || !native_widget()) {
+     return;
+   }
++  if (audio && bro_large_display_ != display::kInvalidDisplayId) {
++    BroShowLarge(display::kInvalidDisplayId);
++  }
+   const gfx::Rect old_bounds = GetBounds();
+   const gfx::Rect work_area = GetWorkAreaForWindow();
+   if (audio) {
+diff --git a/chrome/browser/ui/views/overlay/video_overlay_window_views.h b/chrome/browser/ui/views/overlay/video_overlay_window_views.h
+index ae5e5345d8ed8..479b87e2c3ad6 100644
+--- a/chrome/browser/ui/views/overlay/video_overlay_window_views.h
++++ b/chrome/browser/ui/views/overlay/video_overlay_window_views.h
+@@ -291,6 +291,10 @@ class VideoOverlayWindowViews : public content::VideoOverlayWindow,
+   // Bro: shrinks the window to an audio player (play / pause, next track,
+   // progress), or brings the video back at its former size.
+   void BroSetAudioMode(bool audio);
++  // Bro: the large video on screen `display_id` (the prototype's "Grand"),
++  // or back to the small window (kInvalidDisplayId).
++  void BroShowLarge(int64_t display_id);
++  gfx::Rect BroLargeBounds() const;
+   // --bro-pip-click-test: a click (or a hover) at `point`.
+   void BroTestClick(gfx::Point point, bool hover);
+ 
+@@ -498,6 +502,8 @@ class VideoOverlayWindowViews : public content::VideoOverlayWindow,
+   raw_ptr<views::View> bro_progress_line_ = nullptr;
+   bool bro_audio_mode_ = false;
+   gfx::Size bro_video_size_;
++  int64_t bro_large_display_ = display::kInvalidDisplayId;
++  gfx::Rect bro_small_bounds_;
+   raw_ptr<BackToTabLabelButton> back_to_tab_label_button_ = nullptr;
+   raw_ptr<SimpleOverlayWindowImageButton> previous_track_controls_view_ =
+       nullptr;

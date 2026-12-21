@@ -1,0 +1,95 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Bro <contact@browith.me>
+Date: Sat, 19 Dec 2026 15:47:41 +0100
+Subject: [PATCH] =?UTF-8?q?Barre=20de=20page=20:=20menu=20des=20extensions?=
+ =?UTF-8?q?=20a=C3=A9r=C3=A9,=20son=20bouton=20reste=20l=C3=A0=20sans=20ex?=
+ =?UTF-8?q?tension,=20pas=20d'anneau=20de=20saisie=20sur=20l'adresse?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
+diff --git a/chrome/browser/ui/views/extensions/extensions_menu_view.cc b/chrome/browser/ui/views/extensions/extensions_menu_view.cc
+index 3bbfbd1bdd477..2bcb1bda8b739 100644
+--- a/chrome/browser/ui/views/extensions/extensions_menu_view.cc
++++ b/chrome/browser/ui/views/extensions/extensions_menu_view.cc
+@@ -34,6 +34,7 @@
+ #include "ui/gfx/geometry/insets.h"
+ #include "ui/views/accessibility/view_accessibility.h"
+ #include "ui/views/border.h"
++#include "ui/views/controls/highlight_path_generator.h"
+ #include "ui/views/controls/label.h"
+ #include "ui/views/controls/scroll_view.h"
+ #include "ui/views/controls/separator.h"
+@@ -100,6 +101,8 @@ ExtensionsMenuView::ExtensionsMenuView(
+     browser_->GetTabStripModel()->AddObserver(this);
+   }
+   set_margins(gfx::Insets(0));
++  // Bro: as much room under the title as over it (its menus' spacing).
++  set_title_margins(gfx::Insets::TLBR(16, 20, 12, 20));
+ 
+   SetButtons(static_cast<int>(ui::mojom::DialogButton::kNone));
+   SetShowCloseButton(true);
+@@ -165,7 +168,12 @@ void ExtensionsMenuView::Populate() {
+   scroll_view->SetContents(std::move(extension_buttons));
+   AddChildView(std::move(scroll_view));
+ 
+-  AddChildView(std::make_unique<views::Separator>());
++  // Bro: the line and the row under it keep off the menu's edges, like in
++  // Bro's own menus.
++  constexpr int kBroEdge = 8;
++  AddChildView(std::make_unique<views::Separator>())
++      ->SetProperty(views::kMarginsKey,
++                    gfx::Insets::TLBR(0, 2 * kBroEdge, kBroEdge, 2 * kBroEdge));
+ 
+   // TODO(pbos): Consider moving this a footnote view (::SetFootnoteView()).
+   // If so this needs to be created before being added to a widget, constructor
+@@ -185,8 +193,12 @@ void ExtensionsMenuView::Populate() {
+   const int icon_spacing =
+       provider->GetDistanceMetric(DISTANCE_EXTENSIONS_MENU_ICON_SPACING);
+ 
+-  footer->SetBorder(views::CreateEmptyBorder(gfx::Insets::VH(
+-      footer->GetInsets().top(), dialog_insets.left() + icon_spacing)));
++  footer->SetBorder(views::CreateEmptyBorder(
++      gfx::Insets::VH(8, dialog_insets.left() + icon_spacing - kBroEdge)));
++  footer->SetProperty(views::kMarginsKey,
++                      gfx::Insets::TLBR(0, kBroEdge, kBroEdge, kBroEdge));
++  views::InstallRoundRectHighlightPathGenerator(footer.get(), gfx::Insets(),
++                                                /*corner_radius=*/8);
+   footer->SetImageLabelSpacing(footer->GetImageLabelSpacing() + icon_spacing);
+   footer->SetImageModel(views::Button::STATE_NORMAL,
+                         ui::ImageModel::FromVectorIcon(
+diff --git a/chrome/browser/ui/views/extensions/extensions_toolbar_desktop.cc b/chrome/browser/ui/views/extensions/extensions_toolbar_desktop.cc
+index 3ea57151dc485..c696af1171428 100644
+--- a/chrome/browser/ui/views/extensions/extensions_toolbar_desktop.cc
++++ b/chrome/browser/ui/views/extensions/extensions_toolbar_desktop.cc
+@@ -1174,11 +1174,8 @@ void ExtensionsToolbarDesktop::UpdateContainerVisibility() {
+ }
+ 
+ bool ExtensionsToolbarDesktop::ShouldContainerBeVisible() const {
+-  // The container (and extensions-menu button) should not be visible if we have
+-  // no extensions.
+-  if (!toolbar_view_model_->HasAnyExtensions()) {
+-    return false;
+-  }
++  // Bro: visible without extensions too. Otherwise the button, there when the
++  // window opens, goes away under the click that opens its menu.
+ 
+   // All other display modes are constantly visible.
+   if (display_mode_ != DisplayMode::kAutoHide) {
+diff --git a/chrome/browser/ui/views/location_bar/location_bar_view.cc b/chrome/browser/ui/views/location_bar/location_bar_view.cc
+index 45bc2f1ecf6f7..2c8ca1c04d2be 100644
+--- a/chrome/browser/ui/views/location_bar/location_bar_view.cc
++++ b/chrome/browser/ui/views/location_bar/location_bar_view.cc
+@@ -270,7 +270,9 @@ LocationBarView::LocationBarView(BrowserWindowInterface* browser,
+               v->omnibox_popup_view_ && v->omnibox_popup_view_->popup_host() &&
+               v->omnibox_popup_view_->popup_host()
+                   ->CompletedFirstVisuallyNonEmptyPaint();
+-          return v->GetOmniboxController()->edit_model()->is_caret_visible() &&
++          // Bro: over a page bar's address, the field has no text of its own.
++          return !bro::IsAddressOverlay(v) &&
++                 v->GetOmniboxController()->edit_model()->is_caret_visible() &&
+                  !v->ShouldUsePopupOpenAppearance() &&
+                  !full_popup_completed_first_paint;
+         }));

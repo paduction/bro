@@ -1,0 +1,14 @@
+// The mockup's downloads button (BroWindow: IC.download).
+CANVAS_DIMENSIONS, 16,
+STROKE, 1.4f,
+MOVE_TO, 8, 2.5f,
+V_LINE_TO, 10.5f,
+NEW_PATH,
+STROKE, 1.4f,
+MOVE_TO, 4.8f, 7.5f,
+LINE_TO, 8, 10.7f,
+R_LINE_TO, 3.2f, -3.2f,
+NEW_PATH,
+STROKE, 1.4f,
+MOVE_TO, 3, 13.5f,
+H_LINE_TO, 13

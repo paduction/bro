@@ -1,0 +1,463 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Bro <contact@browith.me>
+Date: Sat, 19 Dec 2026 09:56:06 +0100
+Subject: [PATCH] =?UTF-8?q?Barre=20d'adresse=20dans=20la=20carte=20de=20la?=
+ =?UTF-8?q?=20page=20(=E2=87=A7=E2=8C=98D,=20mode=20d=C3=A9veloppeur=20?=
+ =?UTF-8?q?=E2=8C=83D)=20et=20raccourcis=20modifiables?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
+diff --git a/chrome/app/chrome_command_ids.h b/chrome/app/chrome_command_ids.h
+index 816dc3e5991f1..ae3f09bdd82ea 100644
+--- a/chrome/app/chrome_command_ids.h
++++ b/chrome/app/chrome_command_ids.h
+@@ -107,7 +107,14 @@
+ #define IDC_BRO_FOCUS                   34840
+ #define IDC_BRO_READER                  34841
+ #define IDC_BRO_LITTLE_BRO              34842
+-#define IDC_BRO_LAST                    34842
++#define IDC_BRO_TOGGLE_TOOLBAR          34843
++#define IDC_BRO_TOGGLE_DEV_MODE         34844
++#define IDC_BRO_SPACE_1                 34850
++#define IDC_BRO_SPACE_9                 34858
++#define IDC_BRO_NEXT_SPACE              34859
++#define IDC_BRO_PREVIOUS_SPACE          34860
++#define IDC_BRO_COPY_LINK               34861
++#define IDC_BRO_LAST                    34861
+ #define IDC_TOGGLE_VERTICAL_TABS        34058
+ #define IDC_VERTICAL_TABS_SEND_FEEDBACK 34059
+ #define IDC_TOGGLE_VERTICAL_TABS_EXPAND_ON_HOVER 34060
+diff --git a/chrome/browser/BUILD.gn b/chrome/browser/BUILD.gn
+index 56754533e6c6b..622f1aa6e1215 100644
+--- a/chrome/browser/BUILD.gn
++++ b/chrome/browser/BUILD.gn
+@@ -1823,6 +1823,7 @@ source_set("core") {
+     deps += [
+       ":app_controller_mac",
+       ":chrome_browser_application_mac",
++      "//bro/browser/shortcuts",
+       "//bro/browser/ui:about_update_hook",
+       "//bro/browser/ui:external_links_hook",
+       ":chrome_browser_main_mac",
+diff --git a/chrome/browser/global_keyboard_shortcuts_mac.mm b/chrome/browser/global_keyboard_shortcuts_mac.mm
+index 32129fe6f0976..6fdd685a70097 100644
+--- a/chrome/browser/global_keyboard_shortcuts_mac.mm
++++ b/chrome/browser/global_keyboard_shortcuts_mac.mm
+@@ -7,10 +7,13 @@
+ #import <AppKit/AppKit.h>
+ #include <Carbon/Carbon.h>
+ 
++#include <optional>
++
+ #include "base/apple/foundation_util.h"
+ #include "base/check.h"
+ #include "base/feature_list.h"
+ #include "base/no_destructor.h"
++#include "bro/browser/shortcuts/shortcut_hook.h"
+ #include "build/buildflag.h"
+ #include "chrome/app/chrome_command_ids.h"
+ #import "chrome/browser/app_controller_mac.h"
+@@ -251,13 +254,19 @@ CommandForKeyEventResult CommandForKeyEvent(NSEvent* event) {
+     return NoCommand();
+ 
+   int cmdNum = MenuCommandForKeyEvent(event);
++  // Bro: the user's shortcuts, and its own on every keyboard layout.
++  if (std::optional<int> command =
++          bro::shortcuts::CommandForEvent(event, cmdNum)) {
++    return ShortcutCommand(*command);
++  }
+   if (cmdNum != NO_COMMAND)
+     return MainMenuCommand(cmdNum);
+ 
+   // Scan through keycodes and see if it corresponds to one of the non-menu
+   // shortcuts.
+   for (NSMenuItem* menu_item : GetMenuItemsNotPresentInMainMenu()) {
+-    if ([menu_item cr_firesForKeyEquivalentEvent:event])
++    if (!bro::shortcuts::IsInCatalog(menu_item.tag) &&
++        [menu_item cr_firesForKeyEquivalentEvent:event])
+       return ShortcutCommand(menu_item.tag);
+   }
+ 
+@@ -281,7 +290,8 @@ int DelayedWebContentsCommandForKeyEvent(NSEvent* event) {
+   // shortcuts.
+   for (const auto& shortcut : GetDelayedShortcutsNotPresentInMainMenu()) {
+     if (MatchesEventForKeyboardShortcut(shortcut, cmdKey, shiftKey, cntrlKey,
+-                                        optKey, keyCode)) {
++                                        optKey, keyCode) &&
++        bro::shortcuts::AllowsDelayed(shortcut.chrome_command)) {
+       return shortcut.chrome_command;
+     }
+   }
+@@ -300,6 +310,11 @@ bool EventUsesPerformKeyEquivalent(NSEvent* event) {
+ 
+ bool GetDefaultMacAcceleratorForCommandId(int command_id,
+                                           ui::Accelerator* accelerator) {
++  // Bro: the user's own.
++  if (std::optional<bool> found =
++          bro::shortcuts::ChangedAccelerator(command_id, accelerator)) {
++    return *found;
++  }
+   // See if it corresponds to one of the non-menu shortcuts.
+   for (const auto& shortcut : GetShortcutsNotPresentInMainMenu()) {
+     if (shortcut.chrome_command == command_id) {
+diff --git a/chrome/browser/ui/cocoa/BUILD.gn b/chrome/browser/ui/cocoa/BUILD.gn
+index fd01aef7c8e84..9d10c4683ec47 100644
+--- a/chrome/browser/ui/cocoa/BUILD.gn
++++ b/chrome/browser/ui/cocoa/BUILD.gn
+@@ -118,6 +118,7 @@ source_set("cocoa") {
+   public_deps = [ "//chrome/browser/ui:browser_live_tab_context" ]
+ 
+   deps = [
++    "//bro/browser/shortcuts",
+     "//bro/browser/ui:spaces_menu_hook",
+     "//bro/browser/ui:strings",
+     "//chrome/app:command_ids",
+diff --git a/chrome/browser/ui/cocoa/accelerators_cocoa.mm b/chrome/browser/ui/cocoa/accelerators_cocoa.mm
+index 320eaf385f0b5..194044f42feb4 100644
+--- a/chrome/browser/ui/cocoa/accelerators_cocoa.mm
++++ b/chrome/browser/ui/cocoa/accelerators_cocoa.mm
+@@ -102,7 +102,9 @@
+     {IDC_HOME, ui::EF_COMMAND_DOWN | ui::EF_SHIFT_DOWN, ui::VKEY_H},
+     {IDC_BACK, ui::EF_COMMAND_DOWN, ui::VKEY_OEM_4},
+     {IDC_FORWARD, ui::EF_COMMAND_DOWN, ui::VKEY_OEM_6},
+-    {IDC_BOOKMARK_ALL_TABS, ui::EF_COMMAND_DOWN | ui::EF_SHIFT_DOWN,
++    // Bro: ⇧⌘D shows or hides the pages' bars, as in Arc (Chromium's bookmarks
++    // all the tabs).
++    {IDC_BRO_TOGGLE_TOOLBAR, ui::EF_COMMAND_DOWN | ui::EF_SHIFT_DOWN,
+      ui::VKEY_D},
+     {IDC_MINIMIZE_WINDOW, ui::EF_COMMAND_DOWN, ui::VKEY_M},
+     {IDC_CYCLE_TO_NEXT_TAB, ui::EF_CONTROL_DOWN, ui::VKEY_TAB},
+diff --git a/chrome/browser/ui/cocoa/main_menu_builder.mm b/chrome/browser/ui/cocoa/main_menu_builder.mm
+index 794e9bf9be78d..5c56df581e3bb 100644
+--- a/chrome/browser/ui/cocoa/main_menu_builder.mm
++++ b/chrome/browser/ui/cocoa/main_menu_builder.mm
+@@ -10,6 +10,7 @@
+ #include "base/i18n/rtl.h"
+ #include "base/mac/mac_util.h"
+ #include "base/strings/sys_string_conversions.h"
++#include "bro/browser/shortcuts/shortcut_hook.h"
+ #include "bro/browser/ui/bro_strings.h"
+ #include "build/branding_buildflags.h"
+ #include "chrome/app/chrome_command_ids.h"
+@@ -440,12 +441,28 @@
+     reader.keyEquivalentModifierMask =
+         NSEventModifierFlagControl | NSEventModifierFlagCommand;
+     reader.tag = IDC_BRO_READER;
++    // Its pages' bars (⇧⌘D) and their developer mode (⌃D, which a field being
++    // typed in keeps: no key equivalent here, see //bro's shortcut_map.cc).
++    NSMenuItem* toolbar = [[NSMenuItem alloc]
++        initWithTitle:base::SysUTF16ToNSString(
++                          bro::Tr(u"Barre d’adresse dans la page"))
++               action:@selector(commandDispatch:)
++        keyEquivalent:@"D"];
++    toolbar.keyEquivalentModifierMask = NSEventModifierFlagCommand;
++    toolbar.tag = IDC_BRO_TOGGLE_TOOLBAR;
++    NSMenuItem* dev_mode = [[NSMenuItem alloc]
++        initWithTitle:base::SysUTF16ToNSString(
++                          bro::Tr(u"Mode développeur sur ce site"))
++               action:@selector(commandDispatch:)
++        keyEquivalent:@""];
++    dev_mode.tag = IDC_BRO_TOGGLE_DEV_MODE;
+     const NSInteger zoom = [item.submenu indexOfItemWithTag:IDC_ZOOM_NORMAL];
++    NSInteger index = zoom >= 0 ? zoom : item.submenu.numberOfItems;
++    for (NSMenuItem* bro_item in @[ toolbar, reader, dev_mode ]) {
++      [item.submenu insertItem:bro_item atIndex:index++];
++    }
+     if (zoom >= 0) {
+-      [item.submenu insertItem:reader atIndex:zoom];
+-      [item.submenu insertItem:[NSMenuItem separatorItem] atIndex:zoom + 1];
+-    } else {
+-      [item.submenu addItem:reader];
++      [item.submenu insertItem:[NSMenuItem separatorItem] atIndex:index];
+     }
+   }
+   return item;
+@@ -762,6 +779,10 @@
+   }
+ 
+   nsapp.mainMenu = main_menu;
++  // Bro: the user's shortcuts in it.
++  if (nsapp && !is_pwa) {
++    bro::shortcuts::SetMainMenu(main_menu);
++  }
+ 
+   return main_menu;
+ }
+diff --git a/chrome/browser/ui/views/frame/browser_view.cc b/chrome/browser/ui/views/frame/browser_view.cc
+index 1a64ce63ffb45..44dc525cb8c80 100644
+--- a/chrome/browser/ui/views/frame/browser_view.cc
++++ b/chrome/browser/ui/views/frame/browser_view.cc
+@@ -4,6 +4,7 @@
+ 
+ #include "chrome/browser/ui/views/frame/browser_view.h"
+ 
++#include "bro/browser/ui/sidebar_state.h"
+ #include "bro/browser/ui/sidebar_view.h"
+ 
+ #include <stdint.h>
+@@ -4905,6 +4906,23 @@ int BrowserView::NonClientHitTest(const gfx::Point& point) {
+     }
+   }
+ 
++  // Bro: the empty room of a page's bar drags the window (like a toolbar's).
++  if (multi_contents_view_) {
++    for (ContentsContainerView* page :
++         multi_contents_view_->contents_container_views()) {
++      bro::SplitStrip* strip = page->GetVisible() ? page->bro_strip() : nullptr;
++      if (strip && strip->GetVisible()) {
++        gfx::Point strip_point(point_in_browser_view_coords);
++        views::View::ConvertPointToTarget(this, strip, &strip_point);
++        if (strip->IsPositionInWindowCaption(strip_point)) {
++          return WidgetOwnedByAnchorContainsPoint(point_in_browser_view_coords)
++                     ? HTCLIENT
++                     : HTNOWHERE;
++        }
++      }
++    }
++  }
++
+   // If the point's y coordinate is below the top of the topmost view and
+   // otherwise within the bounds of this view, the point is considered to be
+   // within the client area.
+diff --git a/chrome/browser/ui/views/frame/contents_container_view.cc b/chrome/browser/ui/views/frame/contents_container_view.cc
+index 218b762d799fc..726c415751a22 100644
+--- a/chrome/browser/ui/views/frame/contents_container_view.cc
++++ b/chrome/browser/ui/views/frame/contents_container_view.cc
+@@ -6,6 +6,7 @@
+ 
+ #include "bro/browser/ui/sidebar_state.h"
+ 
++#include <algorithm>
+ #include <memory>
+ #include <optional>
+ #include <utility>
+@@ -204,9 +205,6 @@ void ContentsContainerView::UpdateBorderAndOverlay(bool is_in_split,
+   if (!is_in_split) {
+     if (split_changed) {
+       SetBorder(nullptr);
+-      if (bro_strip_) {
+-        bro_strip_->SetVisible(false);
+-      }
+       UpdateBorderRoundedCorners();
+ 
+       mini_toolbar_->SetVisible(false);
+@@ -232,24 +230,6 @@ void ContentsContainerView::UpdateBorderAndOverlay(bool is_in_split,
+     // container view or both depending on configuration.
+     if (bro) {
+       mini_toolbar_->SetVisible(false);
+-      // Bro: a strip above each page (domain, leave the split).
+-      if (!bro_strip_) {
+-        if (std::unique_ptr<bro::SplitStrip> strip =
+-                bro::CreateSplitStrip(browser_view_, contents_view_)) {
+-          // Under the outline and capture border, which stay on top.
+-          bro_strip_ = AddChildViewAt(std::move(strip),
+-                                      *GetIndexOf(mini_toolbar_.get()));
+-          bro_strip_->SetVisible(false);
+-        }
+-      }
+-      if (bro_strip_) {
+-        if (!bro_strip_->GetVisible()) {
+-          bro_strip_->SetVisible(true);
+-          UpdateBorderRoundedCorners();
+-          InvalidateLayout();
+-        }
+-        bro_strip_->Update(is_active);
+-      }
+     } else {
+       mini_toolbar_->UpdateState(is_active, is_highlighted);
+     }
+@@ -258,6 +238,10 @@ void ContentsContainerView::UpdateBorderAndOverlay(bool is_in_split,
+     }
+   }
+ 
++  // Bro: the page's bar.
++  bro_active_ = is_active;
++  BroUpdateStrip();
++
+ #if BUILDFLAG(IS_CHROMEOS)
+   if (split_changed) {
+     // Ensures correct window rounded corners after updating contents rounded
+@@ -267,6 +251,23 @@ void ContentsContainerView::UpdateBorderAndOverlay(bool is_in_split,
+ #endif  //  BUILDFLAG(IS_CHROMEOS)
+ }
+ 
++void ContentsContainerView::BroUpdateStrip() {
++  if (!bro_strip_) {
++    if (!bro::IsToolbarInSidebar(browser_view_)) {
++      return;
++    }
++    std::unique_ptr<bro::SplitStrip> strip =
++        bro::CreateSplitStrip(browser_view_, contents_view_);
++    if (!strip) {
++      return;
++    }
++    // Under the outline and capture border, which stay on top.
++    bro_strip_ =
++        AddChildViewAt(std::move(strip), *GetIndexOf(mini_toolbar_.get()));
++  }
++  bro_strip_->Update(is_in_split_, bro_active_);
++}
++
+ void ContentsContainerView::SetBorderRoundedCornersFrom(
+     const gfx::RoundedCornersF& corner_radii) {
+   // Update devtools rounded corners. Note, devtools exists behind the contents
+@@ -306,7 +307,7 @@ void ContentsContainerView::SetBorderRoundedCornersFrom(
+   auto radii = new_tab_footer_view_ && new_tab_footer_view_->GetVisible()
+                    ? content_upper_rounded_corners
+                    : content_rounded_corners;
+-  // Bro: under the split strip, the page's top corners are square.
++  // Bro: under its bar, the page's top corners are square.
+   if (bro_strip_ && bro_strip_->GetVisible()) {
+     radii.set_upper_left(0);
+     radii.set_upper_right(0);
+@@ -348,6 +349,11 @@ void ContentsContainerView::UpdateBorderRoundedCorners() {
+ }
+ 
+ void ContentsContainerView::ChildVisibilityChanged(View* child) {
++  if (child == bro_strip_) {
++    UpdateBorderRoundedCorners();
++    InvalidateLayout();
++    return;
++  }
+   if ((child == new_tab_footer_view_ || child == devtools_web_view_) &&
+       !rounded_corner_radii_.IsEmpty()) {
+     UpdateBorderRoundedCorners();
+@@ -515,14 +521,15 @@ views::ProposedLayout ContentsContainerView::CalculateProposedLayout(
+   }
+ 
+   gfx::Rect full_contents_bounds = GetContentsBounds();
+-  // Bro: the split strip above everything else.
++  // Bro: the page's bar above everything else.
+   if (bro_strip_) {
+     gfx::Rect strip_bounds;
+     if (bro_strip_->GetVisible()) {
+       strip_bounds = full_contents_bounds;
+-      strip_bounds.set_height(bro::kSplitStripHeight);
++      strip_bounds.set_height(std::min(
++          bro_strip_->GetPreferredSize().height(), strip_bounds.height()));
+       full_contents_bounds.Inset(
+-          gfx::Insets::TLBR(bro::kSplitStripHeight, 0, 0, 0));
++          gfx::Insets::TLBR(strip_bounds.height(), 0, 0, 0));
+     }
+     layouts.child_layouts.emplace_back(
+         bro_strip_.get(), bro_strip_->GetVisible(), strip_bounds);
+diff --git a/chrome/browser/ui/views/frame/contents_container_view.h b/chrome/browser/ui/views/frame/contents_container_view.h
+index f8e0161b79ae5..292049150b13b 100644
+--- a/chrome/browser/ui/views/frame/contents_container_view.h
++++ b/chrome/browser/ui/views/frame/contents_container_view.h
+@@ -147,6 +147,11 @@ class ContentsContainerView : public views::View,
+ 
+   views::View* GetToastAnchorView() { return toast_anchor_view_; }
+ 
++  // Bro: what tops the page in its card, its bar (//bro's page_bar.h); null
++  // in a window without Bro's look. BroUpdateStrip() makes it if need be.
++  bro::SplitStrip* bro_strip() { return bro_strip_; }
++  void BroUpdateStrip();
++
+  private:
+   void UpdateContentsClip();
+ 
+@@ -225,8 +230,9 @@ class ContentsContainerView : public views::View,
+ 
+   raw_ptr<MultiContentsViewMiniToolbar> mini_toolbar_ = nullptr;
+ 
+-  // Bro: the strip above the page in a split (domain, leave the split).
++  // Bro: the page's bar, above it; it shows and hides itself.
+   raw_ptr<bro::SplitStrip> bro_strip_ = nullptr;
++  bool bro_active_ = false;
+ 
+   raw_ptr<ContentsContainerOutline> container_outline_ = nullptr;
+ 
+diff --git a/chrome/browser/ui/views/frame/multi_contents_view.cc b/chrome/browser/ui/views/frame/multi_contents_view.cc
+index 471fa0dfef744..0f853b50d71cc 100644
+--- a/chrome/browser/ui/views/frame/multi_contents_view.cc
++++ b/chrome/browser/ui/views/frame/multi_contents_view.cc
+@@ -56,7 +56,7 @@
+ #include "ui/views/layout/layout_types.h"
+ #include "ui/views/layout/proposed_layout.h"
+ #include "ui/views/view_class_properties.h"
+-#include "ui/views/view_shadow.h"
++#include "ui/views/view_decoration.h"
+ 
+ namespace {
+ constexpr int kSnapDistance = 15;
+@@ -248,8 +248,8 @@ void MultiContentsView::SetBackgroundRadii(const gfx::RoundedCornersF& radii) {
+   // Bro: the page's shadow, rounded like it.
+   if (bro::IsToolbarInSidebar(browser_view_)) {
+     if (!bro_page_shadow_) {
+-      bro_page_shadow_ = std::make_unique<views::ViewShadow>(
+-          background_view_, bro::tokens::kPageShadowElevation);
++      bro_page_shadow_ = std::make_unique<views::ViewDecoration>(background_view_);
++      bro_page_shadow_->SetShadow(bro::tokens::kPageShadowElevation);
+     }
+     bro_page_shadow_->SetRoundedCorners(radii);
+   } else {
+diff --git a/chrome/browser/ui/views/frame/multi_contents_view.h b/chrome/browser/ui/views/frame/multi_contents_view.h
+index 4a6f71846159b..f07816cba6d0d 100644
+--- a/chrome/browser/ui/views/frame/multi_contents_view.h
++++ b/chrome/browser/ui/views/frame/multi_contents_view.h
+@@ -48,7 +48,7 @@ class RoundedCornersF;
+ }  // namespace gfx
+ 
+ namespace views {
+-class ViewShadow;
++class ViewDecoration;
+ class WebView;
+ }  // namespace views
+ 
+@@ -379,7 +379,7 @@ class MultiContentsView
+   mutable gfx::Rect bro_grid_area_;
+   // Bro: a soft shadow around the page, which floats on the window's
+   // material (under the background view, shown behind a single page).
+-  std::unique_ptr<views::ViewShadow> bro_page_shadow_;
++  std::unique_ptr<views::ViewDecoration> bro_page_shadow_;
+ 
+   // Tracks and handles drag and drop settings change.
+   PrefChangeRegistrar pref_change_registrar_;
+diff --git a/chrome/browser/ui/views/location_bar/location_bar_view.cc b/chrome/browser/ui/views/location_bar/location_bar_view.cc
+index a64f893eb4e36..45bc2f1ecf6f7 100644
+--- a/chrome/browser/ui/views/location_bar/location_bar_view.cc
++++ b/chrome/browser/ui/views/location_bar/location_bar_view.cc
+@@ -872,6 +872,18 @@ void LocationBarView::Layout(PassKey) {
+         GetLayoutConstant(LayoutConstant::kLocationBarKeywordInputTextIndent);
+   }
+ 
++  // Bro: over a page bar's address (//bro's page_bar.h), which shows the
++  // site, only the warnings, the permissions and the page's actions are left.
++  const bool bro_overlay = bro::IsAddressOverlay(this);
++  if (omnibox_view_->GetVisible() == bro_overlay) {
++    omnibox_view_->SetVisible(!bro_overlay);
++  }
++  const security_state::SecurityLevel bro_level =
++      GetLocationBarModel()->GetSecurityLevel();
++  const bool bro_no_icon = bro_overlay &&
++                           bro_level != security_state::WARNING &&
++                           bro_level != security_state::DANGEROUS;
++
+   // Bro: a secure page shows its domain alone, 10 px from the edge (design).
+   const bool bro_domain_alone =
+       bro::IsToolbarInSidebar(this) && !ShouldShowKeywordBubble() &&
+@@ -916,6 +928,8 @@ void LocationBarView::Layout(PassKey) {
+         vertical_padding, location_height, false, kLeadingDecorationMaxFraction,
+         /*intra_item_padding=*/0, icon_left, selected_keyword_view_);
+     selected_keyword_view_->SetKeyword(keyword);
++  } else if (bro_no_icon) {
++    location_icon_view_->SetVisible(false);
+   } else if (location_icon_view_->GetShowText() &&
+              !ShouldChipOverrideLocationIcon()) {
+     location_icon_view_->SetVisible(true);
+@@ -1575,7 +1589,10 @@ void LocationBarView::RefreshBackground() {
+     border_color = color_provider->GetColor(kColorLocationBarBorderOnMismatch);
+   }
+ 
+-  if (is_popup_mode_) {
++  if (bro::IsAddressOverlay(this)) {
++    // Bro: the page's bar draws the field.
++    SetBackground(nullptr);
++  } else if (is_popup_mode_) {
+     SetBackground(views::CreateSolidBackground(background_color_));
+   } else {
+     SetBackground(CreateRoundRectBackground(

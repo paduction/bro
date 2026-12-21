@@ -1,0 +1,779 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Bro <contact@browith.me>
+Date: Mon, 26 Oct 2026 08:27:25 +0100
+Subject: [PATCH] =?UTF-8?q?Split=20:=20jusqu'=C3=A0=204=20pages?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Le modèle accepte 2 à 4 onglets par split ; la disposition des pages 3 et 4
+(colonnes de pages) est gardée avec le split et calculée par //bro. La zone
+de pages crée ses 4 vues dès le départ et les place en grille, avec des
+séparateurs redimensionnables. Les vérifications limitées à 2 pages
+(métriques, accessibilité, bouton, restauration de session) sont assouplies.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
+diff --git a/chrome/browser/sessions/session_restore.cc b/chrome/browser/sessions/session_restore.cc
+index 88f54cfd36917..6fd49ad3dae59 100644
+--- a/chrome/browser/sessions/session_restore.cc
++++ b/chrome/browser/sessions/session_restore.cc
+@@ -1136,8 +1136,10 @@ class SessionRestoreImpl : public BrowserCollectionObserver {
+       }
+ 
+       // The number of supported split tabs is 2. Do not attempt to restore
+-      // more than this to future proof it.
+-      if (tab_contents_list.size() == 2) {
++      // more than this to future proof it. Bro: up to 4 (in Bro's default
++      // layout for 3 or 4).
++      if (tab_contents_list.size() >= 2 && tab_contents_list.size() <= 4) {
++        std::ranges::sort(tab_index_list);
+         browser->GetTabStripModel()->RestoreSplit(
+             split_id, tab_index_list, split_tabs::SplitTabVisualData());
+       }
+diff --git a/chrome/browser/ui/tabs/split_tab_metrics.cc b/chrome/browser/ui/tabs/split_tab_metrics.cc
+index d2d3a1db11a77..7abffcb06f669 100644
+--- a/chrome/browser/ui/tabs/split_tab_metrics.cc
++++ b/chrome/browser/ui/tabs/split_tab_metrics.cc
+@@ -94,7 +94,10 @@ void LogSplitViewCreatedUKM(const TabStripModel* tab_strip_model,
+                             const SplitTabId split_id) {
+   SplitTabData* split_data = tab_strip_model->GetSplitData(split_id);
+   std::vector<tabs::TabInterface*> split_tabs = split_data->ListTabs();
+-  CHECK(split_tabs.size() == 2);
++  // Bro: splits of 3 or 4 pages are not recorded.
++  if (split_tabs.size() != 2) {
++    return;
++  }
+ 
+   int64_t split_event_id = base::RandUint64();
+ 
+@@ -112,7 +115,10 @@ void LogSplitViewUpdatedUKM(const TabStripModel* tab_strip_model,
+                             const SplitTabId split_id) {
+   SplitTabData* split_data = tab_strip_model->GetSplitData(split_id);
+   std::vector<tabs::TabInterface*> split_tabs = split_data->ListTabs();
+-  CHECK(split_tabs.size() == 2);
++  // Bro: splits of 3 or 4 pages are not recorded.
++  if (split_tabs.size() != 2) {
++    return;
++  }
+ 
+   int64_t split_event_id = base::RandUint64();
+ 
+diff --git a/chrome/browser/ui/tabs/split_tab_util.cc b/chrome/browser/ui/tabs/split_tab_util.cc
+index 6382385b3f5f8..8d7747f4c8802 100644
+--- a/chrome/browser/ui/tabs/split_tab_util.cc
++++ b/chrome/browser/ui/tabs/split_tab_util.cc
+@@ -51,7 +51,8 @@ SplitTabActiveLocation GetLastActiveTabLocation(
+   split_tabs::SplitTabData* const split_tab_data =
+       tab_strip_model->GetSplitData(split_id);
+   std::vector<tabs::TabInterface*> tabs_in_split = split_tab_data->ListTabs();
+-  CHECK_EQ(tabs_in_split.size(), 2U);
++  // Bro: up to 4 pages (any page but the first counts as the end).
++  CHECK_GE(tabs_in_split.size(), 2U);
+ 
+   const int last_active_index =
+       GetIndexOfLastActiveTab(tab_strip_model, split_id);
+diff --git a/chrome/browser/ui/tabs/tab_strip_model.cc b/chrome/browser/ui/tabs/tab_strip_model.cc
+index 071f2205482f2..8a9d0af8ffb22 100644
+--- a/chrome/browser/ui/tabs/tab_strip_model.cc
++++ b/chrome/browser/ui/tabs/tab_strip_model.cc
+@@ -2033,6 +2033,22 @@ void TabStripModel::UpdateSplitRatio(split_tabs::SplitTabId split_id,
+       SplitTabChange::SplitVisualChangeReason::kRatioUpdated, is_intermediate);
+ }
+ 
++void TabStripModel::BroUpdateSplitVisualData(
++    split_tabs::SplitTabId split_id,
++    const split_tabs::SplitTabVisualData& data,
++    bool is_intermediate) {
++  ReentrancyCheck reentrancy_check(&reentrancy_guard_);
++  split_tabs::SplitTabData* split_data = GetSplitData(split_id);
++  if (*split_data->visual_data() == data) {
++    return;
++  }
++  split_tabs::SplitTabVisualData old_visual_data = *split_data->visual_data();
++  *split_data->visual_data() = data;
++  NotifySplitTabVisualsChanged(
++      split_id, old_visual_data, *split_data->visual_data(),
++      SplitTabChange::SplitVisualChangeReason::kRatioUpdated, is_intermediate);
++}
++
+ void TabStripModel::UpdateTabInSplit(tabs::TabHandle split_tab,
+                                      tabs::TabHandle update_tab,
+                                      SplitUpdateType update_type) {
+@@ -2084,7 +2100,8 @@ split_tabs::SplitTabId TabStripModel::AddToNewSplit(
+     split_tabs::SplitTabCreatedSource source) {
+   ReentrancyCheck reentrancy_check(&reentrancy_guard_);
+ 
+-  CHECK(indices.size() == 1u || indices.size() == 2u)
++  // Bro: up to 4 pages.
++  CHECK(indices.size() >= 1u && indices.size() <= 4u)
+       << "Invalid index count: " << indices.size();
+ 
+   // If there is only one entry in `indices`, use the active index as the pivot
+@@ -2126,7 +2143,8 @@ void TabStripModel::RestoreSplit(split_tabs::SplitTabId split_id,
+                                  split_tabs::SplitTabVisualData visual_data) {
+   ReentrancyCheck reentrancy_check(&reentrancy_guard_);
+   CHECK(std::ranges::is_sorted(indices));
+-  CHECK_EQ(indices.size(), 2u);
++  // Bro: up to 4 pages.
++  CHECK(indices.size() >= 2u && indices.size() <= 4u);
+ 
+   // Ideally these are consecutive indices from the restore flow and the pivot
+   // index does not matter. However, given there are numerous steps in restore
+diff --git a/chrome/browser/ui/tabs/tab_strip_model.h b/chrome/browser/ui/tabs/tab_strip_model.h
+index 773ec66181b77..c84f684095ec6 100644
+--- a/chrome/browser/ui/tabs/tab_strip_model.h
++++ b/chrome/browser/ui/tabs/tab_strip_model.h
+@@ -648,6 +648,12 @@ class TabStripModel {
+                         double start_content_ratio,
+                         bool is_intermediate = false);
+ 
++  // Bro: replaces the visual data of the split (its grid of 3 or 4 pages)
++  // and notifies observers, as a ratio update.
++  void BroUpdateSplitVisualData(split_tabs::SplitTabId split_id,
++                                const split_tabs::SplitTabVisualData& data,
++                                bool is_intermediate = false);
++
+   // Updates `split_tab` with `update_tab`. The split that includes
+   // `split_tab` must include the active tab in the tab strip.
+   enum class SplitUpdateType { kReplace, kSwap };
+diff --git a/chrome/browser/ui/views/frame/browser_view.cc b/chrome/browser/ui/views/frame/browser_view.cc
+index 409fe39451db4..1a64ce63ffb45 100644
+--- a/chrome/browser/ui/views/frame/browser_view.cc
++++ b/chrome/browser/ui/views/frame/browser_view.cc
+@@ -2081,7 +2081,8 @@ void BrowserView::OnActiveTabChanged(content::WebContents* old_contents,
+       GetWidget()->GetFocusManager()->ClearFocus();
+     }
+ 
+-    multi_contents_view_->GetInactiveContentsView()->SetWebContents(nullptr);
++    // Bro: up to 4 pages.
++    multi_contents_view_->ClearInactiveContents();
+     active_contents_view->SetWebContents(nullptr);
+   }
+ 
+@@ -3593,7 +3594,15 @@ void BrowserView::OnSplitTabChanged(const SplitTabChange& change) {
+           browser_->GetTabStripModel()->GetActiveTab();
+ 
+       if (active_tab->GetSplit() == change.split_id) {
+-        multi_contents_view_->SwapContentsInSplitView();
++        // Bro: a split of 3 or 4 pages is shown again in its new order.
++        if (browser_->GetTabStripModel()
++                ->GetSplitData(change.split_id)
++                ->ListTabs()
++                .size() > 2) {
++          ShowSplitView(/*focus_active_view=*/false);
++        } else {
++          multi_contents_view_->SwapContentsInSplitView();
++        }
+       }
+       break;
+     }
+@@ -4419,6 +4428,8 @@ void BrowserView::ShowSplitView(bool focus_active_view) {
+ 
+   std::vector<tabs::TabInterface*> split_tabs = split_data->ListTabs();
+ 
++  // Bro: up to 4 pages.
++  multi_contents_view_->SetPageCount(split_tabs.size());
+   for (size_t i = 0; tabs::TabInterface* tab : split_tabs) {
+     multi_contents_view_->SetWebContentsAtIndex(tab->GetContents(), i++);
+   }
+@@ -4467,8 +4478,9 @@ void BrowserView::UpdateActiveTabInSplitView() {
+   // When active tab changes inside a split, it's generally due to focus change.
+   // However, there are cases where inactive tab can be activated without a
+   // focus change e.g. using tab shortcuts and in these cases update focus.
++  // Bro: up to 4 pages.
+   if (GetWidget()->IsActive() &&
+-      multi_contents_view_->GetInactiveContentsView()->HasFocus()) {
++      multi_contents_view_->InactiveContentsHasFocus()) {
+     multi_contents_view_->GetActiveContentsView()->RequestFocus();
+   }
+ }
+@@ -4478,8 +4490,8 @@ bool BrowserView::IsTabChangeInSplitView(content::WebContents* old_contents,
+   return multi_contents_view_->IsInSplitView() &&
+          multi_contents_view_->GetActiveContentsView()->web_contents() ==
+              old_contents &&
+-         multi_contents_view_->GetInactiveContentsView()->web_contents() ==
+-             new_contents;
++         // Bro: up to 4 pages.
++         multi_contents_view_->IsShownInactive(new_contents);
+ }
+ 
+ void BrowserView::UpdateTabModalDialogHost() {
+@@ -4527,10 +4539,16 @@ void BrowserView::MaybeUpdateStoredFocusForWebContents(
+ std::vector<ContentsWebView*> BrowserView::GetAllVisibleContentsWebViews() {
+   std::vector<ContentsWebView*> contents_views;
+   contents_views.push_back(multi_contents_view_->GetActiveContentsView());
+-  ContentsWebView* inactive_contents_view =
+-      multi_contents_view_->GetInactiveContentsView();
++  // Bro: up to 4 pages.
+   if (multi_contents_view_->IsInSplitView()) {
+-    contents_views.push_back(inactive_contents_view);
++    for (ContentsContainerView* container :
++         multi_contents_view_->contents_container_views()) {
++      if (container->GetVisible() &&
++          container->contents_view() !=
++              multi_contents_view_->GetActiveContentsView()) {
++        contents_views.push_back(container->contents_view());
++      }
++    }
+   }
+   return contents_views;
+ }
+diff --git a/chrome/browser/ui/views/frame/multi_contents_view.cc b/chrome/browser/ui/views/frame/multi_contents_view.cc
+index 699d4d7bbfc28..7e0e725430d01 100644
+--- a/chrome/browser/ui/views/frame/multi_contents_view.cc
++++ b/chrome/browser/ui/views/frame/multi_contents_view.cc
+@@ -6,6 +6,8 @@
+ 
+ #include "bro/browser/ui/bro_design_tokens.h"
+ #include "bro/browser/ui/sidebar_state.h"
++#include "bro/browser/ui/split_grid.h"
++#include "components/tabs/public/split_tab_data.h"
+ 
+ #include <algorithm>
+ #include <cstdlib>
+@@ -94,6 +96,22 @@ MultiContentsView::MultiContentsView(
+       AddChildView(std::make_unique<ContentsContainerView>(browser_view_)));
+   contents_container_views_[1]->SetVisible(false);
+ 
++  // Bro: up to 4 pages. All the views exist from the start, like the first
++  // two: Chromium's controllers (devtools, borders, overlays) take the list
++  // once. Without web contents, they cost next to nothing.
++  for (size_t i = 2; i < bro::kMaxSplitPages; ++i) {
++    contents_container_views_.push_back(
++        AddChildView(std::make_unique<ContentsContainerView>(browser_view_)));
++    contents_container_views_.back()->SetVisible(false);
++  }
++  for (size_t i = 0; i + 1 < bro::kMaxSplitPages; ++i) {
++    bro_dividers_.push_back(
++        AddChildView(std::make_unique<bro::SplitDividerView>(
++            base::BindRepeating(&MultiContentsView::OnBroDividerResize,
++                                base::Unretained(this)))));
++    bro_dividers_.back()->SetVisible(false);
++  }
++
+   drop_target_view_ =
+       AddChildView(std::make_unique<MultiContentsDropTargetView>());
+   drop_target_controller_ =
+@@ -190,6 +208,7 @@ MultiContentsView::~MultiContentsView() {
+   // dangling pointers.
+   container_focusable_map_.clear();
+   contents_container_views_.clear();
++  bro_dividers_.clear();
+   if (drop_target_controller_) {
+     drop_target_controller_.reset();
+   }
+@@ -232,8 +251,12 @@ void MultiContentsView::SetBackgroundRadii(const gfx::RoundedCornersF& radii) {
+ 
+   if (!IsInSplitView()) {
+     GetActiveContentsContainerView()->SetRoundedCorners(radii);
+-    GetInactiveContentsContainerView()->SetRoundedCorners(
+-        gfx::RoundedCornersF());
++    // Bro: up to 4 views.
++    for (auto& container : contents_container_views_) {
++      if (container != GetActiveContentsContainerView()) {
++        container->SetRoundedCorners(gfx::RoundedCornersF());
++      }
++    }
+   }
+ }
+ 
+@@ -265,12 +288,14 @@ bool MultiContentsView::IsInSplitView() const {
+ void MultiContentsView::SetWebContentsAtIndex(
+     content::WebContents* web_contents,
+     int index) {
+-  CHECK(index >= 0 && index < 2);
++  // Bro: up to 4 pages.
++  CHECK(index >= 0 &&
++        index < static_cast<int>(contents_container_views_.size()));
+   contents_container_views_[index]->contents_view()->SetWebContents(
+       web_contents);
+ 
+-  if (index == 1 && !contents_container_views_[1]->GetVisible()) {
+-    contents_container_views_[1]->SetVisible(true);
++  if (index >= 1 && !contents_container_views_[index]->GetVisible()) {
++    contents_container_views_[index]->SetVisible(true);
+     resize_area_->SetVisible(true);
+     UpdateContentsBorderAndOverlay();
+   }
+@@ -303,11 +328,25 @@ void MultiContentsView::CloseSplitView() {
+     return;
+   }
+ 
+-  if (active_index_ != 0) {
++  if (active_index_ == 1) {
+     SwapContentsInSplitView();
++  } else if (active_index_ > 1) {
++    // Bro: the active view of a grid becomes the first.
++    ContentsContainerView* first = contents_container_views_[0];
++    ContentsContainerView* active = contents_container_views_[active_index_];
++    const size_t first_child_index = GetIndexOf(first).value();
++    const size_t active_child_index = GetIndexOf(active).value();
++    ReorderChildView(first, active_child_index);
++    ReorderChildView(active, first_child_index);
++    std::swap(contents_container_views_[0],
++              contents_container_views_[active_index_]);
++    active_index_ = 0;
++  }
++  // Bro: up to 4 pages.
++  for (size_t i = 1; i < contents_container_views_.size(); ++i) {
++    contents_container_views_[i]->contents_view()->SetWebContents(nullptr);
++    contents_container_views_[i]->SetVisible(false);
+   }
+-  contents_container_views_[1]->contents_view()->SetWebContents(nullptr);
+-  contents_container_views_[1]->SetVisible(false);
+   resize_area_->SetVisible(false);
+   UpdateContentsBorderAndOverlay();
+ 
+@@ -336,12 +375,18 @@ void MultiContentsView::SwapContentsInSplitView() {
+ void MultiContentsView::SetActiveIndex(int index) {
+   // Index should never be less than 0 or equal to or greater than the total
+   // number of contents views.
+-  CHECK(index >= 0 && index < 2);
++  // Bro: up to 4 pages.
++  CHECK(index >= 0 &&
++        index < static_cast<int>(contents_container_views_.size()));
+   // We will only activate a visible contents view.
+   CHECK(contents_container_views_[index]->GetVisible());
+   active_index_ = index;
+-  GetActiveContentsView()->set_is_primary_web_contents_for_window(true);
+-  GetInactiveContentsView()->set_is_primary_web_contents_for_window(false);
++  for (int i = 0; i < static_cast<int>(contents_container_views_.size());
++       ++i) {
++    contents_container_views_[i]
++        ->contents_view()
++        ->set_is_primary_web_contents_for_window(i == index);
++  }
+   UpdateContentsBorderAndOverlay();
+ }
+ 
+@@ -448,11 +493,99 @@ int MultiContentsView::GetInactiveIndex() const {
+   return active_index_ == 0 ? 1 : 0;
+ }
+ 
++void MultiContentsView::SetPageCount(size_t count) {
++  for (size_t i = std::max<size_t>(count, 2);
++       i < contents_container_views_.size(); ++i) {
++    if (contents_container_views_[i]->GetVisible()) {
++      contents_container_views_[i]->contents_view()->SetWebContents(nullptr);
++      contents_container_views_[i]->SetVisible(false);
++      InvalidateLayout();
++    }
++  }
++}
++
++void MultiContentsView::ClearInactiveContents() {
++  for (auto& container : contents_container_views_) {
++    if (container != GetActiveContentsContainerView()) {
++      container->contents_view()->SetWebContents(nullptr);
++    }
++  }
++}
++
++bool MultiContentsView::InactiveContentsHasFocus() const {
++  for (auto& container : contents_container_views_) {
++    if (container != GetActiveContentsContainerView() &&
++        container->GetVisible() && container->contents_view()->HasFocus()) {
++      return true;
++    }
++  }
++  return false;
++}
++
++bool MultiContentsView::IsShownInactive(
++    const content::WebContents* web_contents) const {
++  if (!web_contents) {
++    return false;
++  }
++  for (auto& container : contents_container_views_) {
++    if (container != GetActiveContentsContainerView() &&
++        container->GetVisible() &&
++        container->contents_view()->web_contents() == web_contents) {
++      return true;
++    }
++  }
++  return false;
++}
++
++size_t MultiContentsView::ShownPageCount() const {
++  size_t count = 0;
++  for (auto& container : contents_container_views_) {
++    count += container->GetVisible() ? 1 : 0;
++  }
++  return count;
++}
++
++bool MultiContentsView::IsBroGrid() const {
++  return IsInSplitView() && ShownPageCount() > 2;
++}
++
++int MultiContentsView::GetBroGap() const {
++  // As between 2 pages (see GetViewSizes()).
++  return bro::IsToolbarInSidebar(browser_view_)
++             ? bro::tokens::kWebZoneMargin - 2 * bro::kSplitRingThickness
++             : resize_area_->GetPreferredSize().width();
++}
++
++void MultiContentsView::OnBroDividerResize(const bro::SplitDivider& divider,
++                                           int amount,
++                                           bool done) {
++  if (!bro_resize_start_) {
++    bro_resize_start_ = bro::GridOf(visual_data_, ShownPageCount());
++  }
++  const split_tabs::SplitTabVisualData::BroGrid grid = bro::MoveDivider(
++      *bro_resize_start_, divider, amount, bro_grid_area_, GetBroGap());
++  if (done) {
++    bro_resize_start_.reset();
++  }
++  // Kept with the split, which the layout follows.
++  TabStripModel* model = browser_view_->browser()->GetTabStripModel();
++  tabs::TabInterface* active = model->GetActiveTab();
++  if (!active || !active->GetSplit()) {
++    return;
++  }
++  // Through the model: the view, the sidebar and the session follow.
++  split_tabs::SplitTabVisualData data =
++      *model->GetSplitData(*active->GetSplit())->visual_data();
++  bro::StoreGrid(grid, data);
++  model->BroUpdateSplitVisualData(*active->GetSplit(), data,
++                                  /*is_intermediate=*/!done);
++}
++
+ void MultiContentsView::OnWebContentsFocused(views::WebView* web_view) {
+   if (IsInSplitView()) {
+     // Check whether the widget is visible as otherwise during browser hide,
+     // inactive web contents gets focus. See crbug.com/419335827
+-    if (GetInactiveContentsView()->web_contents() == web_view->web_contents() &&
++    if (IsShownInactive(web_view->web_contents()) &&
+         GetWidget()->IsVisible()) {
+       delegate_->WebContentsFocused(web_view->web_contents());
+     }
+@@ -464,10 +597,10 @@ void MultiContentsView::OnActorOverlayFocused(views::WebView* web_view) {
+     for (auto& contents_container_view : contents_container_views_) {
+       if (contents_container_view->actor_overlay_web_view() &&
+           contents_container_view->actor_overlay_web_view() == web_view &&
+-          GetInactiveContentsView() ==
+-              contents_container_view->contents_view()) {
++          IsShownInactive(
++              contents_container_view->contents_view()->web_contents())) {
+         return delegate_->WebContentsFocused(
+-            GetInactiveContentsView()->web_contents());
++            contents_container_view->contents_view()->web_contents());
+       }
+     }
+   }
+@@ -478,10 +611,10 @@ void MultiContentsView::OnNtpFooterFocused(views::WebView* web_view) {
+     for (auto& contents_container_view : contents_container_views_) {
+       if (contents_container_view->new_tab_footer_view() &&
+           contents_container_view->new_tab_footer_view() == web_view &&
+-          GetInactiveContentsView() ==
+-              contents_container_view->contents_view()) {
++          IsShownInactive(
++              contents_container_view->contents_view()->web_contents())) {
+         return delegate_->WebContentsFocused(
+-            GetInactiveContentsView()->web_contents());
++            contents_container_view->contents_view()->web_contents());
+       }
+     }
+   }
+@@ -491,7 +624,8 @@ void MultiContentsView::OnReadAnythingOverlayFocused(
+     ContentsContainerView* container,
+     views::WebView* web_view) {
+   if (IsInSplitView() && GetWidget()->IsVisible()) {
+-    if (GetInactiveContentsContainerView() == container) {
++    if (container != GetActiveContentsContainerView() &&
++        container->GetVisible()) {
+       delegate_->WebContentsFocused(container->contents_view()->web_contents());
+     }
+   }
+@@ -529,6 +663,47 @@ views::ProposedLayout MultiContentsView::CalculateProposedLayout(
+   if (IsInSplitView() && !bro) {
+     available_space.Inset(split_view_insets_);
+   }
++
++  // Bro: 3 or 4 pages, laid out by Bro's grid, the dividers in the gaps.
++  if (IsBroGrid()) {
++    const int gap = GetBroGap();
++    const split_tabs::SplitTabVisualData::BroGrid grid =
++        bro::GridOf(visual_data_, ShownPageCount());
++    const std::vector<gfx::Rect> pages =
++        bro::PageBounds(grid, available_space, gap);
++    for (size_t i = 0; i < contents_container_views_.size(); ++i) {
++      ContentsContainerView* container = contents_container_views_[i];
++      const bool shown = container->GetVisible() && i < pages.size();
++      layouts.child_layouts.emplace_back(container, shown,
++                                         shown ? pages[i] : gfx::Rect());
++    }
++    layouts.child_layouts.emplace_back(resize_area_.get(), true, gfx::Rect());
++    bro_grid_area_ = available_space;
++    const std::vector<bro::SplitDivider> dividers =
++        bro::Dividers(grid, available_space, gap);
++    for (size_t i = 0; i < bro_dividers_.size(); ++i) {
++      const bool shown = i < dividers.size();
++      if (shown) {
++        bro_dividers_[i]->SetDivider(dividers[i]);
++      }
++      layouts.child_layouts.emplace_back(
++          bro_dividers_[i].get(), shown,
++          shown ? dividers[i].bounds : gfx::Rect());
++    }
++    layouts.child_layouts.emplace_back(lens_overlay_view_.get(),
++                                       lens_overlay_view_->GetVisible(),
++                                       gfx::Rect(width, height));
++    layouts.host_size = gfx::Size(width, height);
++    return layouts;
++  }
++  for (size_t i = 2; i < contents_container_views_.size(); ++i) {
++    layouts.child_layouts.emplace_back(contents_container_views_[i].get(),
++                                       false, gfx::Rect());
++  }
++  for (auto& divider : bro_dividers_) {
++    layouts.child_layouts.emplace_back(divider.get(), false, gfx::Rect());
++  }
++
+   ViewSizes sizes = GetViewSizes(available_space);
+ 
+   gfx::Rect start_rect, resize_rect, end_rect;
+@@ -565,7 +740,8 @@ views::ProposedLayout MultiContentsView::CalculateProposedLayout(
+ }
+ 
+ void MultiContentsView::BeforeApplyLayout(const views::ProposedLayout& layout) {
+-  if (!target_content_bounds_) {
++  // Bro: a grid follows its views' bounds, even during animations.
++  if (!target_content_bounds_ || IsBroGrid()) {
+     for (auto& contents : contents_container_views_) {
+       contents->SetTargetContentBounds(std::nullopt);
+     }
+@@ -574,8 +750,13 @@ void MultiContentsView::BeforeApplyLayout(const views::ProposedLayout& layout) {
+ 
+   if (!IsInSplitView()) {
+     const auto outsets = -target_content_bounds_->clipped_area.ToOutsets();
+-    GetActiveContentsContainerView()->SetTargetContentBounds(outsets);
+-    GetInactiveContentsContainerView()->SetTargetContentBounds(std::nullopt);
++    // Bro: up to 4 views.
++    for (auto& contents : contents_container_views_) {
++      contents->SetTargetContentBounds(
++          contents == GetActiveContentsContainerView()
++              ? std::make_optional(outsets)
++              : std::nullopt);
++    }
+     return;
+   }
+ 
+diff --git a/chrome/browser/ui/views/frame/multi_contents_view.h b/chrome/browser/ui/views/frame/multi_contents_view.h
+index e39f000c2a9df..2d17affc2229e 100644
+--- a/chrome/browser/ui/views/frame/multi_contents_view.h
++++ b/chrome/browser/ui/views/frame/multi_contents_view.h
+@@ -34,6 +34,11 @@ class MultiContentsViewDelegate;
+ class MultiContentsViewDropTargetController;
+ class MultiContentsViewMiniToolbar;
+ 
++namespace bro {
++class SplitDividerView;
++struct SplitDivider;
++}  // namespace bro
++
+ namespace content {
+ class WebContents;
+ }  // namespace content
+@@ -116,6 +121,16 @@ class MultiContentsView
+   // and we are not currently in a split view, displays the split views.
+   void SetWebContentsAtIndex(content::WebContents* web_contents, int index);
+ 
++  // Bro: up to 4 pages (bro/browser/ui/split_grid.h). In a split of `count`
++  // pages, empties and hides the contents views from the `count`th on.
++  void SetPageCount(size_t count);
++  // Bro: empties the contents views but the active one.
++  void ClearInactiveContents();
++  // Bro: whether a shown contents view other than the active one has focus.
++  bool InactiveContentsHasFocus() const;
++  // Bro: whether `web_contents` is shown, but not in the active view.
++  bool IsShownInactive(const content::WebContents* web_contents) const;
++
+   // Sets the index of the active contents view within contents_views_.
+   void SetActiveIndex(int index);
+   int GetActiveIndex() const { return active_index_; }
+@@ -262,6 +277,15 @@ class MultiContentsView
+ 
+   int GetInactiveIndex() const;
+ 
++  // Bro: a split of more than 2 pages, laid out by Bro's grid.
++  size_t ShownPageCount() const;
++  bool IsBroGrid() const;
++  // Bro: the room between two pages.
++  int GetBroGap() const;
++  void OnBroDividerResize(const bro::SplitDivider& divider,
++                          int amount,
++                          bool done);
++
+   void OnWebContentsFocused(views::WebView*);
+   void OnNtpFooterFocused(views::WebView*);
+   void OnActorOverlayFocused(views::WebView*);
+@@ -347,6 +371,12 @@ class MultiContentsView
+   // snap distance (kSnapDistance).
+   std::vector<double> snap_points_ = {0.5};
+ 
++  // Bro: the gaps between the pages of a grid, to resize them; the grid when
++  // a resize began; the area laid out last.
++  std::vector<raw_ptr<bro::SplitDividerView>> bro_dividers_;
++  std::optional<split_tabs::SplitTabVisualData::BroGrid> bro_resize_start_;
++  mutable gfx::Rect bro_grid_area_;
++
+   // Tracks and handles drag and drop settings change.
+   PrefChangeRegistrar pref_change_registrar_;
+   bool is_drag_drop_pref_enabled_ = false;
+diff --git a/chrome/browser/ui/views/frame/tab_modal_dialog_host.cc b/chrome/browser/ui/views/frame/tab_modal_dialog_host.cc
+index 7ad0e2b5aa681..8ca1f25e2643f 100644
+--- a/chrome/browser/ui/views/frame/tab_modal_dialog_host.cc
++++ b/chrome/browser/ui/views/frame/tab_modal_dialog_host.cc
+@@ -165,6 +165,7 @@ bool TabModalDialogHost::IsBottomTabInSplit() {
+   return multi_contents_view->IsInSplitView() &&
+          multi_contents_view->GetSplitLayout() ==
+              split_tabs::SplitTabLayout::kStacked &&
++         // Bro: the views of pages 3 and 4 come after.
+          contents_container_view_ ==
+-             multi_contents_view->contents_container_views().back();
++             multi_contents_view->contents_container_views()[1];
+ }
+diff --git a/chrome/browser/ui/views/tabs/common/split_tab_view.cc b/chrome/browser/ui/views/tabs/common/split_tab_view.cc
+index 43859808e0efc..a34cf52ca7597 100644
+--- a/chrome/browser/ui/views/tabs/common/split_tab_view.cc
++++ b/chrome/browser/ui/views/tabs/common/split_tab_view.cc
+@@ -160,7 +160,10 @@ std::optional<BrowserRootView::DropIndex> SplitTabView::GetLinkDropIndex(
+     return std::nullopt;
+   }
+ 
+-  CHECK_EQ(collection_node_->children().size(), 2ul);
++  // Bro: links are not dropped on a split of 3 or 4 pages.
++  if (collection_node_->children().size() != 2) {
++    return std::nullopt;
++  }
+ 
+   const auto& start_node = collection_node_->children()[0];
+   gfx::Point start_loc = views::View::ConvertPointToTarget(
+diff --git a/chrome/browser/ui/views/tabs/tab/tab_accessibility.cc b/chrome/browser/ui/views/tabs/tab/tab_accessibility.cc
+index 05f5ffe42f518..f44704104a12d 100644
+--- a/chrome/browser/ui/views/tabs/tab/tab_accessibility.cc
++++ b/chrome/browser/ui/views/tabs/tab/tab_accessibility.cc
+@@ -34,19 +34,17 @@ int GetAccessibleTabLabelFormatStringForSplit(split_tabs::SplitTabLayout layout,
+       switch (tab_index_in_split) {
+         case 0:
+           return IDS_TAB_AX_LABEL_SPLIT_TAB_LEFT_VIEW_FORMAT;
+-        case 1:
+-          return IDS_TAB_AX_LABEL_SPLIT_TAB_RIGHT_VIEW_FORMAT;
++        // Bro: pages 3 and 4 of a split too.
+         default:
+-          NOTREACHED();
++          return IDS_TAB_AX_LABEL_SPLIT_TAB_RIGHT_VIEW_FORMAT;
+       }
+     case split_tabs::SplitTabLayout::kStacked:
+       switch (tab_index_in_split) {
+         case 0:
+           return IDS_TAB_AX_LABEL_SPLIT_TAB_TOP_VIEW_FORMAT;
+-        case 1:
+-          return IDS_TAB_AX_LABEL_SPLIT_TAB_BOTTOM_VIEW_FORMAT;
++        // Bro: pages 3 and 4 of a split too.
+         default:
+-          NOTREACHED();
++          return IDS_TAB_AX_LABEL_SPLIT_TAB_BOTTOM_VIEW_FORMAT;
+       }
+   }
+ }
+diff --git a/components/sessions/core/tab_restore_service_helper.cc b/components/sessions/core/tab_restore_service_helper.cc
+index 67b5e76d81d37..d1b9b85323286 100644
+--- a/components/sessions/core/tab_restore_service_helper.cc
++++ b/components/sessions/core/tab_restore_service_helper.cc
+@@ -187,7 +187,11 @@ void ReconstructSplits(
+                    std::vector<raw_ptr<tab_restore::Tab>>>& split_tabs_map,
+     const std::map<SessionID, LiveTab*>& restored_tab_map) {
+   for (const auto& [split_id, tabs] : split_tabs_map) {
+-    CHECK(tabs.size() == 2);
++    // Bro: a split of 3 or 4 pages comes back as separate tabs (reopening a
++    // closed window rebuilds 2-page splits only).
++    if (tabs.size() != 2) {
++      continue;
++    }
+     auto leading_it = restored_tab_map.find(tabs[0]->id);
+     auto trailing_it = restored_tab_map.find(tabs[1]->id);
+     if (leading_it != restored_tab_map.end() &&
+@@ -847,11 +851,18 @@ LiveTabContext* TabRestoreServiceHelper::RestoreTabOrGroupFromWindow(
+             return t->split_id.has_value() && t->split_id.value() == split_id;
+           });
+ 
+-      if (other_tabs_in_split != window.tabs.end()) {
++      // Bro: a split may have 3 or 4 pages: all the others leave it.
++      for (; other_tabs_in_split != window.tabs.end();
++           other_tabs_in_split = std::find_if(
++               other_tabs_in_split + 1, window.tabs.end(),
++               [&split_id](const auto& t) {
++                 return t->split_id.has_value() &&
++                        t->split_id.value() == split_id;
++               })) {
+         (*other_tabs_in_split)->split_id = std::nullopt;
+         (*other_tabs_in_split)->split_visual_data = std::nullopt;
+-        window.split_tabs.erase(split_id.value());
+       }
++      window.split_tabs.erase(split_id.value());
+     }
+ 
+     if (!window.tabs.empty()) {
+diff --git a/components/split_tabs/split_tab_visual_data.cc b/components/split_tabs/split_tab_visual_data.cc
+index f10ddcf5a839e..a1358d3dd99e6 100644
+--- a/components/split_tabs/split_tab_visual_data.cc
++++ b/components/split_tabs/split_tab_visual_data.cc
+@@ -18,4 +18,10 @@ SplitTabVisualData::SplitTabVisualData(SplitTabLayout split_layout,
+ 
+ SplitTabVisualData::~SplitTabVisualData() = default;
+ 
++SplitTabVisualData::BroGrid::BroGrid() = default;
++SplitTabVisualData::BroGrid::BroGrid(const BroGrid&) = default;
++SplitTabVisualData::BroGrid& SplitTabVisualData::BroGrid::operator=(
++    const BroGrid&) = default;
++SplitTabVisualData::BroGrid::~BroGrid() = default;
++
+ }  // namespace split_tabs
+diff --git a/components/split_tabs/split_tab_visual_data.h b/components/split_tabs/split_tab_visual_data.h
+index 5d14b4e38373e..226aaf9905a00 100644
+--- a/components/split_tabs/split_tab_visual_data.h
++++ b/components/split_tabs/split_tab_visual_data.h
+@@ -5,6 +5,8 @@
+ #ifndef COMPONENTS_SPLIT_TABS_SPLIT_TAB_VISUAL_DATA_H_
+ #define COMPONENTS_SPLIT_TABS_SPLIT_TAB_VISUAL_DATA_H_
+ 
++#include <vector>
++
+ namespace split_tabs {
+ 
+ // Orientation of a split view. Needs to be kept in sync with
+@@ -45,6 +47,23 @@ class SplitTabVisualData {
+ 
+   double split_ratio() const { return split_ratio_; }
+ 
++  // Bro: the layout of a split of 3 or 4 pages (bro/browser/ui/split_grid.h):
++  // pages per column, left to right; the columns' shares of the width; each
++  // page's share of its column's height, pages in the split's tab order.
++  // Empty with 2 pages: the layout and ratio above apply.
++  struct BroGrid {
++    BroGrid();
++    BroGrid(const BroGrid&);
++    BroGrid& operator=(const BroGrid&);
++    ~BroGrid();
++    std::vector<int> columns;
++    std::vector<double> widths;
++    std::vector<double> heights;
++    friend bool operator==(const BroGrid&, const BroGrid&) = default;
++  };
++  const BroGrid& bro_grid() const { return bro_grid_; }
++  void set_bro_grid(const BroGrid& grid) { bro_grid_ = grid; }
++
+   // Checks whether two instances are visually equivalent.
+   friend bool operator==(const SplitTabVisualData&,
+                          const SplitTabVisualData&) = default;
+@@ -53,6 +72,7 @@ class SplitTabVisualData {
+   SplitTabLayout split_layout_;
+   // ratio of the first split tab's width to the available width.
+   double split_ratio_ = 0.5;
++  BroGrid bro_grid_;
+ };
+ 
+ }  // namespace split_tabs

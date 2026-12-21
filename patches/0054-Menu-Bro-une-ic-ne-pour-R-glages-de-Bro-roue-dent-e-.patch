@@ -1,0 +1,53 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Bro <contact@browith.me>
+Date: Mon, 9 Nov 2026 07:19:31 +0100
+Subject: [PATCH] =?UTF-8?q?Menu=20Bro=20:=20une=20ic=C3=B4ne=20pour=20R?=
+ =?UTF-8?q?=C3=A9glages=20de=20Bro=20(roue=20dent=C3=A9e),=20R=C3=A9glages?=
+ =?UTF-8?q?=20avanc=C3=A9s=20(curseurs),=20Effacer=20les=20donn=C3=A9es=20?=
+ =?UTF-8?q?de=20navigation=20(corbeille)=20et=20Importer=20favoris=20et=20?=
+ =?UTF-8?q?r=C3=A9glages?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+
+diff --git a/chrome/browser/ui/cocoa/main_menu_builder.mm b/chrome/browser/ui/cocoa/main_menu_builder.mm
+index c34e77afeaaaa..601daed24eb04 100644
+--- a/chrome/browser/ui/cocoa/main_menu_builder.mm
++++ b/chrome/browser/ui/cocoa/main_menu_builder.mm
+@@ -70,9 +70,11 @@
+               Item().is_separator(),
+               Item(IDS_CLEAR_BROWSING_DATA_MAC)
+                   .command_id(IDC_CLEAR_BROWSING_DATA)
++                  .sf_symbol(@"trash")
+                   .remove_if(is_pwa),
+               Item(IDS_IMPORT_SETTINGS_MENU_MAC)
+                   .command_id(IDC_IMPORT_SETTINGS)
++                  .sf_symbol(@"square.and.arrow.down")
+                   .remove_if(is_pwa),
+               Item().is_separator(),
+               Item(IDS_SERVICES_MAC)
+@@ -118,12 +120,23 @@
+                action:@selector(commandDispatch:)
+         keyEquivalent:@","];
+     settings.tag = IDC_BRO_SETTINGS;
++    // Their icons, given: macOS only finds one for the titles it knows, and
++    // the two must differ (and from Services' double gear).
++    auto set_symbol = [](NSMenuItem* menu_item, NSString* symbol) {
++      menu_item.image = [NSImage imageWithSystemSymbolName:symbol
++                                  accessibilityDescription:nil];
++      if (@available(macOS 27, *)) {
++        menu_item.preferredImageVisibility = NSMenuItemImageVisibilityVisible;
++      }
++    };
++    set_symbol(settings, @"gearshape");
+     NSMenuItem* options = [item.submenu itemWithTag:IDC_OPTIONS];
+     if (options) {
+       options.title =
+           base::SysUTF16ToNSString(bro::Tr(u"Réglages avancés…"));
+       options.keyEquivalentModifierMask =
+           NSEventModifierFlagCommand | NSEventModifierFlagOption;
++      set_symbol(options, @"slider.horizontal.3");
+       [item.submenu insertItem:settings
+                        atIndex:[item.submenu indexOfItem:options]];
+     } else {

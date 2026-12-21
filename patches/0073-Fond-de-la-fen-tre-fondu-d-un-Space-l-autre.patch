@@ -1,0 +1,57 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Bro <contact@browith.me>
+Date: Sun, 20 Dec 2026 00:42:36 +0100
+Subject: [PATCH] =?UTF-8?q?Fond=20de=20la=20fen=C3=AAtre=20:=20fondu=20d'u?=
+ =?UTF-8?q?n=20Space=20=C3=A0=20l'autre?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+
+diff --git a/chrome/browser/ui/views/frame/browser_native_widget_mac.h b/chrome/browser/ui/views/frame/browser_native_widget_mac.h
+index 652c9f70699f4..0698cff6768a4 100644
+--- a/chrome/browser/ui/views/frame/browser_native_widget_mac.h
++++ b/chrome/browser/ui/views/frame/browser_native_widget_mac.h
+@@ -11,6 +11,7 @@
+ #include "base/callback_list.h"
+ #include "base/memory/raw_ptr.h"
+ #include "base/memory/weak_ptr.h"
++#include "base/time/time.h"
+ #include "chrome/browser/command_observer.h"
+ #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+ #include "chrome/browser/ui/views/frame/browser_native_widget.h"
+@@ -148,6 +149,7 @@ class BrowserNativeWidgetMac : public views::NativeWidgetMac,
+   // Bro: the Space's ambiance last drawn (a gradient), and the active Space's
+   // tint changed.
+   std::optional<bro::FrameGradient> bro_last_gradient_;
++  base::TimeTicks bro_tint_changed_;
+   base::CallbackListSubscription bro_tint_subscription_;
+ 
+   // Kept apart from `weak_ptr_factory_`, which UpdateGlassEligibility()
+diff --git a/chrome/browser/ui/views/frame/browser_native_widget_mac.mm b/chrome/browser/ui/views/frame/browser_native_widget_mac.mm
+index 5f66c50bc0b1e..214eeb2631c6f 100644
+--- a/chrome/browser/ui/views/frame/browser_native_widget_mac.mm
++++ b/chrome/browser/ui/views/frame/browser_native_widget_mac.mm
+@@ -232,6 +232,22 @@ - (NSTouchBar*)makeTouchBar {
+   bro_tint_subscription_ = bro::RegisterSpaceTintChanged(base::BindRepeating(
+       [](BrowserNativeWidgetMac* self, const views::View* view) {
+         if (view == self->browser_view_) {
++          // In a fade from one Space to another; at once under the pointer
++          // that picks the colors.
++          const base::TimeTicks now = base::TimeTicks::Now();
++          CALayer* layer = self->tint_view_.layer;
++          if (now - self->bro_tint_changed_ < base::Milliseconds(250) ||
++              NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion) {
++            [layer removeAnimationForKey:@"bro-tint"];
++          } else {
++            CATransition* fade = [CATransition animation];
++            fade.type = kCATransitionFade;
++            fade.duration = 0.22;
++            fade.timingFunction = [CAMediaTimingFunction
++                functionWithName:kCAMediaTimingFunctionEaseOut];
++            [layer addAnimation:fade forKey:@"bro-tint"];
++          }
++          self->bro_tint_changed_ = now;
+           self->last_theme_color_.reset();
+           self->UpdateBackgroundColor();
+         }

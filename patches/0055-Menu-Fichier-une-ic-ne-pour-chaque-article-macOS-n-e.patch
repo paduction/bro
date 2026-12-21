@@ -1,0 +1,87 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Bro <contact@browith.me>
+Date: Mon, 9 Nov 2026 07:23:19 +0100
+Subject: [PATCH] =?UTF-8?q?Menu=20Fichier=20:=20une=20ic=C3=B4ne=20pour=20?=
+ =?UTF-8?q?chaque=20article=20(macOS=20n'en=20donne=20qu'=C3=A0=20Fermer?=
+ =?UTF-8?q?=20la=20fen=C3=AAtre)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+
+diff --git a/chrome/browser/ui/cocoa/main_menu_builder.mm b/chrome/browser/ui/cocoa/main_menu_builder.mm
+index 601daed24eb04..5eadf5a487e1d 100644
+--- a/chrome/browser/ui/cocoa/main_menu_builder.mm
++++ b/chrome/browser/ui/cocoa/main_menu_builder.mm
+@@ -152,6 +152,7 @@
+                           const std::u16string& product_name,
+                           bool is_pwa,
+                           bool is_rtl) {
++  // Bro: an icon for each item (macOS only gives Close Window one).
+   // clang-format off
+   NSMenuItem* item =
+       Item(IDS_FILE_MENU_MAC)
+@@ -159,23 +160,30 @@
+           .submenu({
+               Item(IDS_NEW_TAB_MAC)
+                   .command_id(IDC_NEW_TAB)
++                  .sf_symbol(@"plus.square.on.square")
+                   .remove_if(is_pwa),
+               Item(IDS_NEW_WINDOW_MAC)
+-                  .command_id(IDC_NEW_WINDOW),
++                  .command_id(IDC_NEW_WINDOW)
++                  .sf_symbol(@"macwindow.badge.plus"),
+               Item(IDS_NEW_INCOGNITO_WINDOW_MAC)
+                   .command_id(IDC_NEW_INCOGNITO_WINDOW)
++                  .sf_symbol(@"eye.slash")
+                   .remove_if(is_pwa),
+               Item(IDS_NEW_ISOLATED_WINDOW_MAC)
+                   .command_id(IDC_NEW_ISOLATED_WINDOW)
++                  .sf_symbol(@"lock.square")
+                   .remove_if(is_pwa),
+               Item(IDS_REOPEN_CLOSED_TABS_MAC)
+                   .command_id(IDC_RESTORE_TAB)
++                  .sf_symbol(@"arrow.uturn.backward")
+                   .remove_if(is_pwa),
+               Item(IDS_OPEN_FILE_MAC)
+                   .command_id(IDC_OPEN_FILE)
++                  .sf_symbol(@"doc")
+                   .remove_if(is_pwa),
+               Item(IDS_OPEN_LOCATION_MAC)
+                   .command_id(IDC_FOCUS_LOCATION)
++                  .sf_symbol(@"globe")
+                   .remove_if(is_pwa),
+               Item().is_separator(),
+               Item(IDS_CLOSE_WINDOW_MAC)
+@@ -183,23 +191,29 @@
+                   .action(@selector(performClose:)),
+               Item(IDS_CLOSE_ALL_WINDOWS_MAC)
+                   .action(@selector(closeAll:))
++                  .sf_symbol(@"xmark")
+                   .is_alternate()
+                   .key_equivalent(@"W", NSEventModifierFlagCommand |
+                                             NSEventModifierFlagOption),
+               Item(IDS_CLOSE_TAB_MAC)
+                   .command_id(IDC_CLOSE_TAB)
++                  .sf_symbol(@"xmark.square")
+                   .remove_if(is_pwa),
+               Item(IDS_SAVE_PAGE_MAC)
+-                  .command_id(IDC_SAVE_PAGE),
++                  .command_id(IDC_SAVE_PAGE)
++                  .sf_symbol(@"arrow.down.doc"),
+               Item().is_separator()
+                   .remove_if(is_pwa),
+               Item(IDS_SHARE_MAC)
++                  .sf_symbol(@"square.and.arrow.up")
+                   .remove_if(is_pwa),
+               Item().is_separator(),
+               Item(IDS_PRINT)
+-                  .command_id(IDC_PRINT),
++                  .command_id(IDC_PRINT)
++                  .sf_symbol(@"printer"),
+               Item(IDS_PRINT_USING_SYSTEM_DIALOG_MAC)
+                   .command_id(IDC_BASIC_PRINT)
++                  .sf_symbol(@"printer")
+                   .is_alternate()
+                   .remove_if(is_pwa),
+           })

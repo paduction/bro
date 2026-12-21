@@ -1,0 +1,64 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Bro <contact@browith.me>
+Date: Sun, 8 Nov 2026 23:09:17 +0100
+Subject: [PATCH] =?UTF-8?q?Menu=20Bro=20:=20=C2=AB=20R=C3=A9glages=20de=20?=
+ =?UTF-8?q?Bro=E2=80=A6=20=C2=BB=20d'abord,=20avec=20=E2=8C=98,=20;=20ceux?=
+ =?UTF-8?q?=20de=20Chromium=20deviennent=20=C2=AB=20R=C3=A9glages=20avanc?=
+ =?UTF-8?q?=C3=A9s=E2=80=A6=20=C2=BB,=20=E2=8C=A5=E2=8C=98,?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+
+diff --git a/chrome/browser/ui/cocoa/accelerators_cocoa.mm b/chrome/browser/ui/cocoa/accelerators_cocoa.mm
+index 7182077016dc6..fd74f6e2d35e3 100644
+--- a/chrome/browser/ui/cocoa/accelerators_cocoa.mm
++++ b/chrome/browser/ui/cocoa/accelerators_cocoa.mm
+@@ -61,7 +61,8 @@
+     {IDC_ZOOM_PLUS, ui::EF_COMMAND_DOWN | ui::EF_SHIFT_DOWN, ui::VKEY_OEM_PLUS},
+ 
+     // Accelerators used in the Main Menu, but not the toolbar menu.
+-    {IDC_OPTIONS, ui::EF_COMMAND_DOWN, ui::VKEY_OEM_COMMA},
++    // Bro: ⌘, opens Réglages de Bro (main_menu_builder.mm).
++    {IDC_OPTIONS, ui::EF_COMMAND_DOWN | ui::EF_ALT_DOWN, ui::VKEY_OEM_COMMA},
+     {IDC_WEB_APP_SETTINGS, ui::EF_COMMAND_DOWN, ui::VKEY_OEM_COMMA},
+     {IDC_HIDE_APP, ui::EF_COMMAND_DOWN, ui::VKEY_H},
+     {IDC_EXIT, ui::EF_COMMAND_DOWN, ui::VKEY_Q},
+diff --git a/chrome/browser/ui/cocoa/main_menu_builder.mm b/chrome/browser/ui/cocoa/main_menu_builder.mm
+index 58cea6ccca73c..c34e77afeaaaa 100644
+--- a/chrome/browser/ui/cocoa/main_menu_builder.mm
++++ b/chrome/browser/ui/cocoa/main_menu_builder.mm
+@@ -109,19 +109,26 @@
+ 
+   nsapp.servicesMenu = services_item.submenu;
+ 
+-  // Bro: its own settings, after Chromium's (IDC_BRO_SETTINGS, run by the
+-  // window's sidebar), ⌥⌘,.
++  // Bro: its own settings first, ⌘, (IDC_BRO_SETTINGS, run by the window's
++  // sidebar); Chromium's under them, "Réglages avancés…", ⌥⌘, (two
++  // "Settings" items read as the same thing).
+   if (!is_pwa) {
+     NSMenuItem* settings = [[NSMenuItem alloc]
+         initWithTitle:base::SysUTF16ToNSString(bro::Tr(u"Réglages de Bro…"))
+                action:@selector(commandDispatch:)
+         keyEquivalent:@","];
+-    settings.keyEquivalentModifierMask =
+-        NSEventModifierFlagCommand | NSEventModifierFlagOption;
+     settings.tag = IDC_BRO_SETTINGS;
+-    const NSInteger options = [item.submenu indexOfItemWithTag:IDC_OPTIONS];
+-    [item.submenu insertItem:settings
+-                     atIndex:options >= 0 ? options + 1 : 2];
++    NSMenuItem* options = [item.submenu itemWithTag:IDC_OPTIONS];
++    if (options) {
++      options.title =
++          base::SysUTF16ToNSString(bro::Tr(u"Réglages avancés…"));
++      options.keyEquivalentModifierMask =
++          NSEventModifierFlagCommand | NSEventModifierFlagOption;
++      [item.submenu insertItem:settings
++                       atIndex:[item.submenu indexOfItem:options]];
++    } else {
++      [item.submenu insertItem:settings atIndex:2];
++    }
+   }
+ 
+   return item;
