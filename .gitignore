@@ -20,4 +20,3 @@ __pycache__/
 /ios/Packages/*/.build/
 /ios/Packages/*/.swiftpm/
 /ios/Bro/Resources/Blocklists/
-.bro-public-export
