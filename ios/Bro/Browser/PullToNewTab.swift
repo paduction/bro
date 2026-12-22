@@ -61,14 +61,6 @@ struct PullDrop: View {
           .scaleEffect(1 + 1.3 * ring)
           .opacity(1 - ring)
       }
-      .overlay(alignment: .top) {
-        Text("Nouvel onglet")
-          .font(.system(size: 16, weight: .semibold))
-          .foregroundStyle(Theme.fg)
-          .fixedSize()
-          .opacity(max(0, (t - 0.5) * 2))
-          .offset(y: -34)
-      }
       .onChange(of: pull.isArmed) { _, armed in
         guard armed else { return }
         ring = 0
@@ -122,7 +114,7 @@ struct PullGlow: View {
     GeometryReader { geometry in
       let w = geometry.size.width
       ZStack(alignment: .bottom) {
-        // Plain under the drop and its name.
+        // Plain under the drop.
         LinearGradient(stops: [.init(color: Theme.group.opacity(0.25), location: 0),
                                .init(color: Theme.group.opacity(0.45), location: 0.36),
                                .init(color: Theme.group.opacity(0.97), location: 0.62)],

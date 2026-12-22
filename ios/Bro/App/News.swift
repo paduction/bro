@@ -25,6 +25,12 @@ enum News {
   }
 
   static let releases: [Release] = [
+    Release(number: 6, day: "2026-12-22", items: [
+      Item(icon: "arrow.clockwise", title: String(localized: "Tirer pour recharger"),
+           text: String(localized: "En haut d’une page, tirez-la vers le bas : elle se recharge.")),
+      Item(icon: "arrow.down.to.line", title: String(localized: "Plus de place pour la page"),
+           text: String(localized: "La barre s’efface quand vous descendez dans la page, et revient dès que vous remontez.")),
+    ]),
     Release(number: 5, day: "2026-12-20", items: [
       Item(icon: "eye", title: String(localized: "L’œil en haut"),
            text: String(localized: "Touchez l’œil, à gauche de « … », pour ne voir que les onglets ouverts du Space.")),

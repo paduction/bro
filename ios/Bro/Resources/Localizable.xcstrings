@@ -1,6 +1,70 @@
 {
   "sourceLanguage" : "fr",
   "strings" : {
+    "Tirer pour recharger" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pull to reload"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tirer pour recharger"
+          }
+        }
+      }
+    },
+    "En haut d’une page, tirez-la vers le bas : elle se recharge." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "At the top of a page, pull it down: it reloads."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "En haut d’une page, tirez-la vers le bas : elle se recharge."
+          }
+        }
+      }
+    },
+    "Plus de place pour la page" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "More room for the page"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Plus de place pour la page"
+          }
+        }
+      }
+    },
+    "La barre s’efface quand vous descendez dans la page, et revient dès que vous remontez." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The bar slips away as you scroll down the page, and comes back as soon as you scroll up."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La barre s’efface quand vous descendez dans la page, et revient dès que vous remontez."
+          }
+        }
+      }
+    },
     "Changer de Space depuis la barre" : {
       "localizations" : {
         "en" : {

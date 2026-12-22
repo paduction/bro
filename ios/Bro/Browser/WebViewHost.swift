@@ -6,6 +6,13 @@ import WebKit
 struct WebViewHost: UIViewRepresentable {
   let tab: Tab
   var bottomInset: CGFloat
+  /// The page pulled down past its top, let go (PageScrollWatcher).
+  var onPull: (CGFloat) -> Void = { _ in }
+  var onPullEnd: (CGFloat) -> Void = { _ in }
+  /// Scrolling down hides the bar, scrolling up brings it back.
+  var onBarHidden: (Bool) -> Void = { _ in }
+
+  func makeCoordinator() -> PageScrollWatcher { PageScrollWatcher() }
 
   func makeUIView(context: Context) -> UIView {
     let host = UIView()
@@ -13,7 +20,16 @@ struct WebViewHost: UIViewRepresentable {
     return host
   }
 
+  static func dismantleUIView(_ host: UIView, coordinator: PageScrollWatcher) {
+    coordinator.detach()
+  }
+
   func updateUIView(_ host: UIView, context: Context) {
+    let watcher = context.coordinator
+    watcher.onPull = onPull
+    watcher.onPullEnd = onPullEnd
+    watcher.onBarHidden = onBarHidden
+    watcher.attach(tab.webView)
     guard let webView = tab.webView else {
       host.subviews.forEach { $0.removeFromSuperview() }
       return

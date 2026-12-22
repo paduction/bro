@@ -113,6 +113,10 @@ struct BrowseView: View {
   @State private var arrival: Task<Void, Never>?
   /// The bar pulled up, for a new tab.
   @State private var puller = BarPull()
+  /// The page pulled down, to reload it.
+  @State private var refresher = PageRefresher()
+  /// Scrolled down the page: the bar has slipped away.
+  @State private var barHidden = false
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   /// The bar's distance to the screen's bottom (the prototype's 30 pt).
@@ -130,7 +134,14 @@ struct BrowseView: View {
             Color(uiColor: tab.topColor ?? .systemBackground)
               .ignoresSafeArea()
             WebViewHost(tab: tab,
-                        bottomInset: Self.barBottom + BottomBar.height + 10)
+                        bottomInset: Self.barBottom + BottomBar.height + 10,
+                        onPull: refresher.move,
+                        onPullEnd: { refresher.end($0, tab: tab) },
+                        onBarHidden: { hidden in
+                          withAnimation(.spring(duration: 0.35, bounce: 0.1)) {
+                            barHidden = hidden
+                          }
+                        })
               .offset(x: swipeDX)
             if let arrived {
               NeighborPage(page: arrived)
@@ -161,6 +172,19 @@ struct BrowseView: View {
           .scaleEffect(reduceMotion ? 1 : 1 - 0.09 * pull.progress)
           .offset(y: reduceMotion ? 0 : -pull.lift * 0.45)
           PullGlow(pull: pull, space: browser.space)
+          if !reduceMotion {
+            RefreshGlow(progress: refresher.refreshing ? 0.7 : refresher.pull.progress,
+                        space: browser.space)
+          }
+          if refresher.pull.isOn || refresher.refreshing {
+            RefreshDrop(pull: refresher.pull, refreshing: refresher.refreshing,
+                        accent: tab.record.isPrivate ? BottomBar.privateAccent
+                          : Theme.accent(browser.space))
+              // In the band the page leaves as it comes down.
+              .position(x: geometry.size.width / 2,
+                        y: max(Pull.dropSize / 2 + 6, refresher.pull.dy / 2))
+              .transition(.scale(scale: 0.3).combined(with: .opacity))
+          }
           BottomBar(tab: tab, onSwipe: swipe, onSwipeEnd: endSwipe,
                     onPull: puller.move,
                     onPullEnd: { endPull($0, in: geometry) },
@@ -171,6 +195,11 @@ struct BrowseView: View {
             .padding(.bottom, max(0, Self.barBottom - safeBottom))
             .environment(\.colorScheme,
                          tab.record.isPrivate ? .dark : colorScheme)
+            // Down the page, out of the way: scrolling back up brings it.
+            .offset(y: barHidden ? BottomBar.height + Self.barBottom + 20 : 0)
+            .opacity(barHidden ? 0 : 1)
+            .allowsHitTesting(!barHidden)
+            .accessibilityHidden(barHidden)
         } else {
           Theme.web.ignoresSafeArea()
         }
@@ -178,6 +207,10 @@ struct BrowseView: View {
       .onAppear {
         width = geometry.size.width
         Sounds.load()
+      }
+      .onChange(of: browser.current?.id) {
+        refresher.reset()
+        barHidden = false
       }
       .onChange(of: geometry.size.width) { _, w in width = w }
     }
