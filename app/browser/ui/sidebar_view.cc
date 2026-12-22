@@ -3157,6 +3157,8 @@ SidebarView::~SidebarView() {
   swipe_.reset();
   SetCommandHandler(browser_view_->browser(), CommandHandler());
   SetLookoutHandler(browser_view_->browser(), LookoutHandler());
+  // It redraws the list as it goes: gone while the list is still there.
+  rows_motion_.reset();
   lookout_.reset();
   command_bar_.reset();
   drop_overlay_.reset();
