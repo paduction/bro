@@ -134,6 +134,8 @@ constexpr Entry kEntries[] = {
      kInMenu},
     {IDC_BRO_CAPTURE, "capture", Group::kPage, u"Capturer la page",
      "shift+cmd+2"},
+    {IDC_BRO_MINI_PLAYER, "mini-player", Group::kPage, u"Mini lecteur",
+     "shift+cmd+p"},
     {IDC_SAVE_PAGE, "save-page", Group::kPage, u"Enregistrer la page",
      "shift+cmd+s", kInMenu},
     {IDC_PRINT, "print", Group::kPage, u"Imprimer", "cmd+p", kInMenu},

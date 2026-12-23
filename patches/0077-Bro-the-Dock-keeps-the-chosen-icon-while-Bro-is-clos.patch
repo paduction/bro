@@ -1,0 +1,22 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Bro <contact@browith.me>
+Date: Tue, 22 Dec 2026 11:56:00 +0100
+Subject: [PATCH] Bro: the Dock keeps the chosen icon while Bro is closed
+
+The Dock only loads the tile plug-in that the app's Info.plist names.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/chrome/app/app-Info.plist b/chrome/app/app-Info.plist
+index 6fada0a2b1a1f..ba5ed9af78cc8 100644
+--- a/chrome/app/app-Info.plist
++++ b/chrome/app/app-Info.plist
+@@ -217,6 +217,8 @@
+ 	<true/>
+ 	<key>NSCameraReactionEffectGesturesEnabledDefault</key>
+ 	<false/>
++	<key>NSDockTilePlugIn</key>
++	<string>BroDockTile.plugin</string>
+ 	<key>NSPrincipalClass</key>
+ 	<string>BrowserCrApplication</string>
+ 	<key>NSSupportsAutomaticGraphicsSwitching</key>

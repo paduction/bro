@@ -1,0 +1,54 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Bro <contact@browith.me>
+Date: Tue, 22 Dec 2026 16:32:34 +0100
+Subject: [PATCH] Bro: an extension's popup closes before the Space's profile
+ changes
+
+With its popup open, showing a Space of another profile removed the
+extensions row while its window closed: the browser window, active again,
+told the shortcuts, already gone.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/chrome/browser/ui/browser_window/internal/browser_window_features.cc b/chrome/browser/ui/browser_window/internal/browser_window_features.cc
+index 3a8f0173f416b..3c449c63c6d88 100644
+--- a/chrome/browser/ui/browser_window/internal/browser_window_features.cc
++++ b/chrome/browser/ui/browser_window/internal/browser_window_features.cc
+@@ -129,6 +129,7 @@
+ #include "chrome/browser/ui/views/contextual_tasks/contextual_tasks_browser_controller.h"
+ #include "chrome/browser/ui/views/data_sharing/data_sharing_bubble_controller.h"
+ #include "chrome/browser/ui/views/extensions/extension_keybinding_registry_views.h"
++#include "chrome/browser/ui/views/extensions/extensions_toolbar_desktop.h"
+ #include "chrome/browser/ui/views/frame/browser_view.h"
+ #include "chrome/browser/ui/views/frame/contents_border_controller.h"
+ #include "chrome/browser/ui/views/frame/contents_web_view.h"
+@@ -1163,6 +1164,11 @@ void BrowserWindowFeatures::InitPostBrowserViewConstruction(
+ void BrowserWindowFeatures::SetExtensionsProfile(BrowserView* browser_view,
+                                                  Profile* profile) {
+   BrowserWindowInterface* browser = browser_view->browser();
++  // An open popup closes first: the window, active again, tells the shortcuts.
++  if (ExtensionsToolbarDesktop* extensions =
++          browser_view->toolbar()->extensions_container()) {
++    extensions->HideActivePopup();
++  }
+   extension_side_panel_manager_.reset();
+   extension_keybinding_registry_.reset();
+   bro::profiles::SetExtensionsProfile(browser, profile);
+diff --git a/chrome/browser/ui/views/frame/browser_view.cc b/chrome/browser/ui/views/frame/browser_view.cc
+index 44dc525cb8c80..0a98c703a9072 100644
+--- a/chrome/browser/ui/views/frame/browser_view.cc
++++ b/chrome/browser/ui/views/frame/browser_view.cc
+@@ -4296,8 +4296,11 @@ void BrowserView::OnWidgetActivationChanged(views::Widget* widget,
+     }
+   }
+ 
+-  ExtensionKeybindingRegistryViews::From(browser_)->OnHostActivationChanged(
+-      active);
++  // None while the shown Space's profile changes (SetExtensionsProfile), which
++  // may close a window of the extensions' row.
++  if (auto* registry = ExtensionKeybindingRegistryViews::From(browser_)) {
++    registry->OnHostActivationChanged(active);
++  }
+ }
+ 
+ void BrowserView::OnWidgetBoundsChanged(views::Widget* widget,

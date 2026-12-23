@@ -280,6 +280,19 @@ std::vector<ProfileFolder> MozillaProfiles(const base::FilePath& root) {
   return profiles;
 }
 
+std::map<std::string, std::string> ArcProfileNames() {
+  std::map<std::string, std::string> names;
+  const base::FilePath home = spaces::ImportHome();
+  if (home.empty()) {
+    return names;
+  }
+  for (ProfileFolder& profile : ChromiumProfiles(
+           home.Append("Library/Application Support/Arc/User Data"))) {
+    names[profile.path.BaseName().value()] = std::move(profile.name);
+  }
+  return names;
+}
+
 std::vector<ImportSource> DetectImportSources() {
   std::vector<ImportSource> sources;
   const base::FilePath home = spaces::ImportHome();

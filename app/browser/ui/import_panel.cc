@@ -231,16 +231,24 @@ void ImportPanel::ShowChoices() {
         TitleOf(type), ExplanationOf(type), wanted_.contains(type),
         base::BindRepeating(&ImportPanel::SetWanted, base::Unretained(this),
                             type));
-    if (type == DataType::kCookies && chosen_->profile_names.size() > 1) {
+    if (type == DataType::kSpaces && chosen_->profile_names.size() > 1 &&
+        wanted_.contains(type)) {
+      host_->AddImportNote(
+          Tr(u"Les profils de $1 viennent avec leurs Spaces : chacun garde ses "
+             u"connexions, son historique et ses mots de passe.",
+             {name}));
+    }
+    // Without its Spaces, all goes to one profile.
+    if (type == DataType::kCookies && chosen_->profile_names.size() > 1 &&
+        !wanted_.contains(DataType::kSpaces)) {
       std::vector<std::u16string> names;
       for (const std::string& profile : chosen_->profile_names) {
         names.push_back(base::UTF8ToUTF16(profile));
       }
       host_->AddImportChoiceRow(
           Tr(u"Profil des connexions"),
-          Tr(u"Dans $1, chaque profil a ses connexions. Dans Bro, tous les "
-             u"Spaces partagent les mêmes : Bro reprend celles d’un seul "
-             u"profil.",
+          Tr(u"Dans $1, chaque profil a ses connexions. Sans ses Spaces, Bro "
+             u"reprend celles d’un seul profil.",
              {name}),
           std::move(names), chosen_->cookies_profile,
           base::BindRepeating(&ImportPanel::SetCookiesProfile,
@@ -424,6 +432,11 @@ void ImportPanel::SetWanted(DataType type, bool on) {
     wanted_.insert(type);
   } else {
     wanted_.erase(type);
+  }
+  // What is said of its profiles changes with its Spaces.
+  if (type == DataType::kSpaces && chosen_ &&
+      chosen_->profile_names.size() > 1) {
+    ScheduleShow();
   }
 }
 

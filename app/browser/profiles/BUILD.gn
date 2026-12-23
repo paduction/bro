@@ -1,0 +1,24 @@
+# The Spaces' profiles (Arc's): each one a Chromium profile of its own.
+source_set("profiles") {
+  sources = [
+    "space_profiles.cc",
+    "space_profiles.h",
+  ]
+  deps = [
+    "//base",
+    "//bro/browser/spaces:prefs",
+    "//bro/browser/spaces:registry",
+    "//chrome/browser:browser_process",
+    "//chrome/browser/lifetime:termination_notification",
+    "//chrome/browser/profiles:profile",
+    "//chrome/browser/profiles:profile_manager",
+    "//chrome/browser/profiles/keep_alive",
+    "//chrome/browser/ui/browser_window",
+    "//chrome/common:constants",
+    "//components/content_settings/core/common",
+    "//components/language/core/browser",
+    "//components/password_manager/core/common",
+    "//components/prefs",
+    "//content/public/browser",
+  ]
+}

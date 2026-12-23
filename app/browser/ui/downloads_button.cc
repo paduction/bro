@@ -1,5 +1,6 @@
 #include "bro/browser/ui/downloads_button.h"
 
+#include <map>
 #include <algorithm>
 #include <cmath>
 #include <string_view>
@@ -16,6 +17,7 @@
 #include "base/strings/string_util.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/task/sequenced_task_runner.h"
+#include "bro/browser/profiles/space_profiles.h"
 #include "bro/browser/shortcuts/shortcut_service.h"
 #include "bro/browser/spaces/spaces_prefs.h"
 #include "bro/browser/ui/bro_design_tokens.h"
@@ -62,6 +64,12 @@
 namespace bro {
 
 namespace {
+
+// A download's number here: each profile's manager counts from 1.
+uint32_t DownloadKey(const download::DownloadItem* item) {
+  static base::NoDestructor<std::map<std::string, uint32_t>> keys;
+  return keys->try_emplace(item->GetGuid(), keys->size() + 1).first->second;
+}
 
 // The panel: 300 px, 6 px inside; rows of 48 px (a 24 × 30 file, 26 px
 // buttons) like the proposition's cards, without their own card; footer rows
@@ -381,7 +389,7 @@ class DownloadsButton::Row : public views::Button {
       : views::Button(
             base::BindRepeating(&Row::Pressed, base::Unretained(this))),
         owner_(owner),
-        id_(item->GetId()),
+        id_(DownloadKey(item)),
         fresh_(fresh) {
     SetNotifyEnterExitOnChild(true);
     SetInstallFocusRingOnFocus(false);
@@ -708,7 +716,7 @@ class DownloadsButton::Panel : public views::View {
   bool Update(const std::vector<download::DownloadItem*>& items) {
     bool same = items.size() == rows_.size();
     for (size_t i = 0; same && i < items.size(); ++i) {
-      same = rows_[i]->id() == items[i]->GetId();
+      same = rows_[i]->id() == DownloadKey(items[i]);
     }
     const bool clearable = std::ranges::any_of(
         items, [](const download::DownloadItem* item) {
@@ -729,7 +737,7 @@ class DownloadsButton::Panel : public views::View {
     }
     for (download::DownloadItem* item : items) {
       rows_.push_back(AddChildView(std::make_unique<Row>(
-          owner_, item, fresh_.contains(item->GetId()))));
+          owner_, item, fresh_.contains(DownloadKey(item)))));
     }
     if (!all_) {
       all_ = AddChildView(std::make_unique<FooterRow>(
@@ -837,8 +845,18 @@ DownloadsButton::DownloadsButton(BrowserView* browser_view,
   SetPreferredSize(gfx::Size(kSize, kSize));
 
   Profile* profile = controller_->profile();
-  notifier_ = std::make_unique<download::AllDownloadItemNotifier>(
-      profile->GetDownloadManager(), this);
+  for (Profile* each : profiles::Loaded(profile)) {
+    Watch(each);
+  }
+  profile_loaded_ = profiles::AddLoadedCallback(base::BindRepeating(
+      [](DownloadsButton* button, Profile* loaded) {
+        if (profiles::WindowProfileOf(loaded) ==
+            button->controller_->profile()) {
+          button->Watch(loaded);
+          button->Changed();
+        }
+      },
+      base::Unretained(this)));
   prefs_.Init(profile->GetPrefs());
   prefs_.Add(spaces::kDownloadsClearedPref,
              base::BindRepeating(&DownloadsButton::Changed,
@@ -897,7 +915,7 @@ DownloadsButton::~DownloadsButton() {
   panel_ = nullptr;
   panel_frame_ = nullptr;
   panel_widget_.reset();
-  notifier_.reset();
+  notifiers_.clear();
 }
 
 bool DownloadsButton::IsBusy() const {
@@ -909,8 +927,29 @@ SkColor DownloadsButton::Accent() const {
 }
 
 download::DownloadItem* DownloadsButton::Find(uint32_t id) const {
-  return notifier_->GetManager() ? notifier_->GetManager()->GetDownload(id)
-                                 : nullptr;
+  for (download::DownloadItem* item : Everything()) {
+    if (DownloadKey(item) == id) {
+      return item;
+    }
+  }
+  return nullptr;
+}
+
+void DownloadsButton::Watch(Profile* profile) {
+  notifiers_.push_back(std::make_unique<download::AllDownloadItemNotifier>(
+      profile->GetDownloadManager(), this));
+}
+
+std::vector<download::DownloadItem*> DownloadsButton::Everything() const {
+  std::vector<download::DownloadItem*> items;
+  for (const auto& notifier : notifiers_) {
+    if (content::DownloadManager* manager = notifier->GetManager()) {
+      content::DownloadManager::DownloadVector all;
+      manager->GetAllDownloads(&all);
+      items.insert(items.end(), all.begin(), all.end());
+    }
+  }
+  return items;
 }
 
 void DownloadsButton::Dismiss(uint32_t id) {
@@ -929,7 +968,7 @@ void DownloadsButton::OnDownloadUpdated(content::DownloadManager* manager,
   if (item->IsTransient()) {
     return;
   }
-  const uint32_t id = item->GetId();
+  const uint32_t id = DownloadKey(item);
   switch (item->GetState()) {
     case download::DownloadItem::IN_PROGRESS:
       session_.insert(id);
@@ -960,10 +999,10 @@ void DownloadsButton::OnDownloadUpdated(content::DownloadManager* manager,
 
 void DownloadsButton::OnDownloadRemoved(content::DownloadManager* manager,
                                         download::DownloadItem* item) {
-  session_.erase(item->GetId());
-  unseen_.erase(item->GetId());
+  session_.erase(DownloadKey(item));
+  unseen_.erase(DownloadKey(item));
   // Still in the manager while it notifies.
-  removed_ = item->GetId();
+  removed_ = DownloadKey(item);
   Changed();
   removed_.reset();
 }
@@ -1022,13 +1061,8 @@ std::vector<download::DownloadItem*> DownloadsButton::FinishedSince(
     base::Time since) const {
   std::vector<download::DownloadItem*> active;
   std::vector<download::DownloadItem*> done;
-  if (!notifier_->GetManager()) {
-    return active;
-  }
-  content::DownloadManager::DownloadVector all;
-  notifier_->GetManager()->GetAllDownloads(&all);
-  for (download::DownloadItem* item : all) {
-    const uint32_t id = item->GetId();
+  for (download::DownloadItem* item : Everything()) {
+    const uint32_t id = DownloadKey(item);
     if (item->IsTransient() || removed_ == id || dismissed_.contains(id)) {
       continue;
     }
@@ -1059,15 +1093,10 @@ std::vector<download::DownloadItem*> DownloadsButton::FinishedSince(
 
 std::vector<download::DownloadItem*> DownloadsButton::InProgress() const {
   std::vector<download::DownloadItem*> items;
-  if (!notifier_->GetManager()) {
-    return items;
-  }
-  content::DownloadManager::DownloadVector all;
-  notifier_->GetManager()->GetAllDownloads(&all);
-  for (download::DownloadItem* item : all) {
+  for (download::DownloadItem* item : Everything()) {
     if (item->GetState() == download::DownloadItem::IN_PROGRESS &&
         !item->IsTransient() && !NeedsDecision(item) &&
-        removed_ != item->GetId()) {
+        removed_ != DownloadKey(item)) {
       items.push_back(item);
     }
   }

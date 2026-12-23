@@ -12,6 +12,12 @@ source "$(dirname "$0")/env.sh"
 app="$CHROMIUM_SRC/out/mac-release/Bro.app"
 [[ -d "$app" ]] || die "Pas de build release : scripts/build.sh release"
 
+# The assistants' relay (`Bro --bro-mcp`, app/browser/ui/mcp_bridge_mac.h) is
+# in the executable. Without it, each assistant that starts opens a new tab in
+# the running Bro (Chromium 159 had moved main() to another file).
+[[ "$(nm -u "$app/Contents/MacOS/Bro")" == *_posix_spawn* ]] \
+  || die "Le relais des assistants (--bro-mcp) manque dans l'exécutable de Bro : voir chrome_exe_main_mac.c"
+
 # No release on a Chromium with a security hole already exploited, or a
 # critical one fixed in Chrome (scripts/chromium-watch.py).
 # BRO_ALLOW_OLD_CHROMIUM=1 forces it, for an urgent fix of Bro's own.

@@ -7,6 +7,7 @@
 #include <string>
 #include <vector>
 
+#include "base/callback_list.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/weak_ptr.h"
 #include "base/time/time.h"
@@ -20,6 +21,7 @@
 #include "ui/views/widget/widget_observer.h"
 
 class BrowserView;
+class Profile;
 
 namespace download {
 class DownloadItem;
@@ -134,6 +136,8 @@ class DownloadsButton : public views::Button,
   // finished ones of the last days, most recent first.
   std::vector<download::DownloadItem*> Listed() const;
   std::vector<download::DownloadItem*> FinishedSince(base::Time since) const;
+  std::vector<download::DownloadItem*> Everything() const;
+  void Watch(Profile* profile);
   void Pressed();
   // The downloads in progress, and their overall progress (0 to 1; none:
   // some size is unknown).
@@ -156,7 +160,9 @@ class DownloadsButton : public views::Button,
 
   const raw_ptr<BrowserView> browser_view_;
   const raw_ptr<SpacesController> controller_;
-  std::unique_ptr<download::AllDownloadItemNotifier> notifier_;
+  // The downloads of the common profile and of the Spaces' (shown together).
+  std::vector<std::unique_ptr<download::AllDownloadItemNotifier>> notifiers_;
+  base::CallbackListSubscription profile_loaded_;
   PrefChangeRegistrar prefs_;
   // Downloads seen in progress since the window opened: only those count
   // as new (not the history's).

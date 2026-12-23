@@ -21,6 +21,7 @@
 #include "base/task/thread_pool.h"
 #include "base/values.h"
 #include "bro/browser/boosts/boost_rules.h"
+#include "bro/browser/profiles/space_profiles.h"
 #include "bro/browser/spaces/archive.h"
 #include "bro/browser/spaces/spaces_prefs.h"
 #include "bro/browser/ui/boost_panel.h"
@@ -881,9 +882,10 @@ LibraryPanel::LibraryPanel(BrowserView* browser_view,
   prefs_.Add(spaces::kCapturesPref, refresh);
   prefs_.Add(boosts::kBoostsPref, refresh);
   // The files moved or deleted since leave the lists.
-  if (content::DownloadManager* manager =
-          controller_->profile()->GetDownloadManager()) {
-    manager->CheckForHistoryFilesRemoval();
+  for (Profile* profile : profiles::Loaded(controller_->profile())) {
+    if (content::DownloadManager* manager = profile->GetDownloadManager()) {
+      manager->CheckForHistoryFilesRemoval();
+    }
   }
 }
 

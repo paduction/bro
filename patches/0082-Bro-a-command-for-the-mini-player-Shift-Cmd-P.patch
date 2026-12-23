@@ -1,0 +1,33 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Bro <contact@browith.me>
+Date: Wed, 23 Dec 2026 02:40:18 +0100
+Subject: [PATCH] Bro: a command for the mini player (Shift-Cmd-P)
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/chrome/app/chrome_command_ids.h b/chrome/app/chrome_command_ids.h
+index 6f6d39a5a1175..623c7b820527e 100644
+--- a/chrome/app/chrome_command_ids.h
++++ b/chrome/app/chrome_command_ids.h
+@@ -115,7 +115,8 @@
+ #define IDC_BRO_NEXT_SPACE              34859
+ #define IDC_BRO_PREVIOUS_SPACE          34860
+ #define IDC_BRO_COPY_LINK               34861
+-#define IDC_BRO_LAST                    34861
++#define IDC_BRO_MINI_PLAYER             34862
++#define IDC_BRO_LAST                    34862
+ #define IDC_TOGGLE_VERTICAL_TABS        34058
+ #define IDC_VERTICAL_TABS_SEND_FEEDBACK 34059
+ #define IDC_TOGGLE_VERTICAL_TABS_EXPAND_ON_HOVER 34060
+diff --git a/chrome/browser/global_keyboard_shortcuts_mac.mm b/chrome/browser/global_keyboard_shortcuts_mac.mm
+index 6fdd685a70097..7bc5405c9e26a 100644
+--- a/chrome/browser/global_keyboard_shortcuts_mac.mm
++++ b/chrome/browser/global_keyboard_shortcuts_mac.mm
+@@ -129,6 +129,7 @@ CommandForKeyEventResult ShortcutCommand(int cmd) {
+       {true,  false, false, true,  kVK_ANSI_R,            IDC_BRO_RESOURCES},
+       // ⇧⌘2: capture (⇧⌘3, 4 and 5 are macOS's own).
+       {true,  true,  false, false, kVK_ANSI_2,            IDC_BRO_CAPTURE},
++      {true,  true,  false, false, kVK_ANSI_P,            IDC_BRO_MINI_PLAYER},
+       {true,  false, true,  false, kVK_ANSI_1,            IDC_BRO_SEND_TO_SCREEN_1},
+       {true,  false, true,  false, kVK_ANSI_2,            IDC_BRO_SEND_TO_SCREEN_1 + 1},
+       {true,  false, true,  false, kVK_ANSI_3,            IDC_BRO_SEND_TO_SCREEN_1 + 2},

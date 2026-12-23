@@ -59,7 +59,7 @@ namespace bro {
 // Favorites are shared by the Spaces: a favorite's tab belongs to no Space,
 // so going to it never switches Space and it is never frozen with one. A
 // Space can have its own instead (Space::own_favorites, from its menu):
-// their tabs are of that Space (its storage partition, frozen with it).
+// their tabs are of that Space (its profile, frozen with it).
 //
 // Lightness: a background Space's tabs are frozen at once; in the shown
 // Space, a tab is frozen after kFreezeAfter without use. Either is put to
@@ -87,6 +87,7 @@ class SpacesController : public TabStripModelObserver,
     bool sleeping = false;  // Discarded: reloads when shown.
     bool loading = false;
     bool audible = false;
+    bool muted = false;  // By the user: silent whatever it plays.
     // Its title's count went up since it was last shown (a new mail, a
     // YouTube notification): a dot on its icon.
     bool news = false;
@@ -103,6 +104,10 @@ class SpacesController : public TabStripModelObserver,
   ~SpacesController() override;
 
   Profile* profile();
+  // The shown Space's (profile(), unless it has one of its own): the history,
+  // the extensions and the icons of its pages.
+  Profile* active_profile();
+  std::string SpaceOf(const tabs::TabInterface* tab) const;
   base::WeakPtr<SpacesController> GetWeakPtr() {
     return weak_factory_.GetWeakPtr();
   }
@@ -220,9 +225,6 @@ class SpacesController : public TabStripModelObserver,
   const std::optional<spaces::SpaceTint>& tint_preview() const {
     return tint_preview_;
   }
-  // Separate Spaces (space_partitions.h): `partition` is the Space's own id
-  // (separate sign-ins), or another Space's partition (shared with it). Its
-  // open tabs are opened again in it.
   // A Space's search engine (the command bar's "Rechercher", and
   // space_search_hook.h): a keyword of
   // SearchEngines(), or "" for the browser's default.
@@ -246,11 +248,21 @@ class SpacesController : public TabStripModelObserver,
                                             const GURL& url);
   // `terms` searched with it.
   GURL SearchUrl(const std::u16string& terms) const;
-  void SetSpacePartition(const std::string& space_id,
-                         const std::string& partition);
-  // Its own sign-ins, apart from every other Space (its id as partition, or
-  // a new one if another Space uses that one).
-  void SeparateSpace(const std::string& space_id);
+  // The Space's profile (profiles/space_profiles.h): `profile_id` of
+  // SpaceProfiles(), or "" for the common one. Its open tabs are opened
+  // again in it, once it is loaded.
+  void SetSpaceProfile(const std::string& space_id,
+                       const std::string& profile_id);
+  // The profiles the user made, besides the common one.
+  std::vector<spaces::SpaceProfile> SpaceProfiles() const;
+  // A new one; returns its id.
+  std::string AddSpaceProfile(const std::string& name);
+  // `wanted`, or "Travail 2" when a profile has that name.
+  std::string FreeProfileName(const std::string& wanted) const;
+  // Its Spaces go back to the common profile, with their tabs; its sign-ins,
+  // history and passwords are erased.
+  void DeleteSpaceProfile(const std::string& id);
+  void RenameSpaceProfile(const std::string& id, const std::string& name);
   // `icon`: a name from bro::SpaceIconNames(); "dot" or empty: a pastille.
   void SetSpaceIcon(const std::string& space_id, const std::string& icon);
   // The Space a deleted one's tabs go to: the next one, or the previous.
@@ -270,6 +282,7 @@ class SpacesController : public TabStripModelObserver,
   // A copy of `tab` (its history too), right below it in its Space: a
   // pinned site's copy is pinned too, in its folder.
   void DuplicateTab(tabs::TabInterface* tab);
+  void SetMuted(tabs::TabInterface* tab, bool muted);
   void NewTab();
   // The active Space has no tab: its empty page (the new tab page, listed
   // nowhere) rather than a new tab, and no other Space shown.
@@ -282,7 +295,7 @@ class SpacesController : public TabStripModelObserver,
   void OpenInSpace(const std::string& space_id, const GURL& url);
   // `contents` (a page of Little Bro) becomes a tab of Space `space_id`,
   // shown the same way; its pages are opened again in the Space's
-  // partition if it was made in another.
+  // profile if it was made in another.
   void AdoptInSpace(std::unique_ptr<content::WebContents> contents,
                     const std::string& space_id);
   // The same, next to the page this window shows (a split); in a favorite's
@@ -326,10 +339,17 @@ class SpacesController : public TabStripModelObserver,
     size_t favorites = 0;
     // The Bro Space each one went to, by its id in the other browser.
     std::map<std::string, std::string> targets;
+    // The Spaces' profile each of Arc's went to, by its folder: not the ones
+    // that went to the common profile.
+    std::map<std::string, std::string> profiles;
   };
   struct ImportedSpaces {
     spaces::ArcImport spaces;
     std::vector<spaces::SiteIcon> icons;
+    // Arc's profiles other than its first Space's, their name by their
+    // folder: each comes in as a profile of Bro's. The first Space's is the
+    // common one.
+    std::map<std::string, std::string> profile_names;
   };
   // Arc's, with its icons; nullopt when its sidebar was not found. Blocking.
   static std::optional<ImportedSpaces> ReadArcSpaces();
@@ -420,6 +440,13 @@ class SpacesController : public TabStripModelObserver,
   // The folder just made, once: the sidebar opens its name for editing.
   std::string TakeEntryToRename();
   void RenameEntry(const std::string& entry_id, const std::string& title);
+  // A pinned site's tab keeps its link wherever it goes: whether `tab` left
+  // it (not for where the link itself redirects), back to it, and the link
+  // replaced by the page the tab shows.
+  bool IsAwayFromLink(tabs::TabInterface* tab,
+                      const std::string& entry_id) const;
+  void ReturnToLink(std::string entry_id);
+  void UpdateLink(const std::string& entry_id);
   // A folder's icon color (a Space hue), or neutral.
   void SetFolderHue(const std::string& folder_id, std::optional<int> hue);
   void ToggleFolder(const std::string& folder_id);
@@ -600,20 +627,24 @@ class SpacesController : public TabStripModelObserver,
 
  private:
   spaces::Space& mutable_active_space();
-  // The partition new tabs of the window go to: the shown Space's, or the
-  // profile's while a favorite opens (`next_tab_partition_`).
-  std::string NewTabPartition() const;
-  // The partition `tab` belongs in: its Space's, or the profile's for a
-  // favorite's tab.
-  std::string ExpectedPartition(tabs::TabInterface* tab) const;
-  // Opens `tab` again in ExpectedPartition() when it is in another one (its
-  // history kept, its pages reloaded): a tab that changed Space, joined or
-  // left a favorite, or whose Space now shares another's sign-ins.
-  void EnsurePartition(tabs::TabHandle tab);
+  // The profile new tabs of the window go to: the shown Space's.
+  std::string NewTabProfile() const;
+  // The profile `tab` belongs in: its Space's, or its shared favorite's.
+  std::string ExpectedProfile(tabs::TabInterface* tab) const;
+  // Opens `tab` again in ExpectedProfile() when it is in another one (its
+  // Space changed, or its Space's profile): its page's state and forms are
+  // lost, its history kept.
+  void EnsureProfile(tabs::TabHandle tab);
+  // The Space of a tab just opened with `contents`: the shown one, or, for a
+  // page of another profile (opened by a page or an extension of a Space not
+  // shown), its opener's or the first Space on that profile.
+  std::string SpaceOfNewTab(content::WebContents* contents);
+  void EnsureProfiles();
+  // A profile's first Space starts with the common favorites.
+  void ShareFavoritesWith(const std::string& profile_id);
   // Tags the visits of `tab` with its Space (kHistoryTagPrefix), or none
   // for a favorite's tab.
   void TagHistory(tabs::TabInterface* tab);
-  std::string SpaceOf(const tabs::TabInterface* tab) const;
   // This window's tabs of Space `space_id` (VisibleTabs' rule), and those
   // not linked to one of its pinned sites (TodayTabs').
   std::vector<tabs::TabInterface*> VisibleTabsOf(
@@ -714,9 +745,6 @@ class SpacesController : public TabStripModelObserver,
   bool IsGridFavoriteTab(const tabs::TabInterface* tab) const;
   // A shared favorite's tab: of no Space.
   bool IsSharedFavoriteTab(const tabs::TabInterface* tab) const;
-  // Where a favorite's new tab opens: the profile's partition, or for the
-  // shown Space's own favorites, its partition.
-  std::string FavoritePartition() const;
   // JoinSplit, without its checks.
   void InsertInSplit(tabs::TabInterface* tab,
                      tabs::TabInterface* anchor,
@@ -773,7 +801,6 @@ class SpacesController : public TabStripModelObserver,
   // Every favorite: shared, and each Space's own.
   std::vector<spaces::Favorite> all_favorites_;
   std::string entry_to_rename_;
-  std::optional<std::string> next_tab_partition_;
   // The tab each grouped favorite shows (the last chosen).
   base::flat_map<std::string, tabs::TabHandle> favorite_shown_;
   std::string active_space_id_;

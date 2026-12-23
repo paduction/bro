@@ -10,9 +10,10 @@
 #include "base/strings/utf_string_conversions.h"
 #include "base/task/sequenced_task_runner.h"
 #include "bro/browser/focus/focus_session.h"
+#include "bro/browser/profiles/space_profiles.h"
 #include "bro/browser/ui/bro_strings.h"
 #include "chrome/browser/notifications/notification_blocker.h"
-#include "components/user_prefs/user_prefs.h"
+#include "chrome/browser/profiles/profile.h"
 #include "content/public/browser/browser_context.h"
 #include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/navigation_handle.h"
@@ -132,8 +133,9 @@ class FocusThrottle : public content::NavigationThrottle {
       }
       return CANCEL_AND_IGNORE;
     }
-    PrefService* prefs = user_prefs::UserPrefs::Get(
-        navigation_handle()->GetWebContents()->GetBrowserContext());
+    PrefService* prefs =
+        profiles::BroProfileOf(navigation_handle()->GetWebContents())
+            ->GetPrefs();
     if (!prefs || !session.ShouldBlock(prefs, url)) {
       return PROCEED;
     }

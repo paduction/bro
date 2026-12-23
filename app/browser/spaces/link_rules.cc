@@ -59,6 +59,30 @@ std::string SiteOf(const GURL& url) {
   return host;
 }
 
+bool IsSameLink(const GURL& link, const GURL& page) {
+  if (link == page) {
+    return true;
+  }
+  auto path = [](const GURL& url) {
+    std::string path(url.path());
+    while (!path.empty() && path.back() == '/') {
+      path.pop_back();
+    }
+    return path;
+  };
+  if (link.SchemeIsHTTPOrHTTPS() != page.SchemeIsHTTPOrHTTPS() ||
+      (!link.SchemeIsHTTPOrHTTPS() && link.scheme() != page.scheme()) ||
+      SiteOf(link) != SiteOf(page) || link.port() != page.port() ||
+      path(link) != path(page) || link.query() != page.query()) {
+    return false;
+  }
+  // "#/…" and "#!…" are pages of their own in some web apps.
+  auto is_route = [](const GURL& url) {
+    return url.ref().starts_with('/') || url.ref().starts_with('!');
+  };
+  return !is_route(link) || link.ref() == page.ref();
+}
+
 std::string NormalizeSite(const std::string& text) {
   std::string site = base::ToLowerASCII(
       base::TrimWhitespaceASCII(text, base::TRIM_ALL));

@@ -13,6 +13,7 @@
 #include "base/strings/string_number_conversions.h"
 #include "base/task/thread_pool.h"
 #include "base/values.h"
+#include "bro/browser/profiles/space_profiles.h"
 #include "bro/browser/spaces/spaces_prefs.h"
 #include "bro/browser/ui/bro_strings.h"
 #include "bro/browser/ui/invite_code.h"
@@ -130,7 +131,7 @@ class Invites::TabWatcher
       return;
     }
     if (Invites* invites = ForProfile(
-            Profile::FromBrowserContext(web_contents()->GetBrowserContext()))) {
+            profiles::BroProfileOf(web_contents()))) {
       invites->OnLinkOpened(handle->GetURL());
     }
   }

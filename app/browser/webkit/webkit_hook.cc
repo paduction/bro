@@ -7,10 +7,11 @@
 #include "base/memory/weak_ptr.h"
 #include "base/strings/escape.h"
 #include "base/task/sequenced_task_runner.h"
+#include "bro/browser/profiles/space_profiles.h"
 #include "bro/browser/webkit/webkit_choices.h"
 #include "bro/browser/webkit/webkit_page.h"
 #include "components/tabs/public/tab_interface.h"
-#include "components/user_prefs/user_prefs.h"
+#include "chrome/browser/profiles/profile.h"
 #include "content/public/browser/browser_context.h"
 #include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/navigation_handle.h"
@@ -67,8 +68,8 @@ class WebKitThrottle : public content::NavigationThrottle {
  private:
   bool IsForWebKit() {
     return OpensWithWebKit(
-        user_prefs::UserPrefs::Get(
-            navigation_handle()->GetWebContents()->GetBrowserContext()),
+        profiles::BroProfileOf(navigation_handle()->GetWebContents())
+            ->GetPrefs(),
         navigation_handle()->GetURL());
   }
 

@@ -16,6 +16,7 @@
 #include "base/task/cancelable_task_tracker.h"
 #include "base/time/time.h"
 #include "base/values.h"
+#include "bro/browser/profiles/space_profiles.h"
 #include "bro/browser/spaces/tab_space_registry.h"
 #include "bro/browser/ui/spaces_controller.h"
 #include "chrome/browser/history/history_service_factory.h"
@@ -470,8 +471,7 @@ tabs::TabInterface* TabOf(Profile* profile, const base::Value* id) {
   }
   tabs::TabInterface* tab = tabs::TabHandle(id->GetInt()).Get();
   return tab && tab->GetContents() &&
-                 Profile::FromBrowserContext(
-                     tab->GetContents()->GetBrowserContext()) == profile
+                 profiles::BroProfileOf(tab->GetContents()) == profile
              ? tab
              : nullptr;
 }
@@ -608,7 +608,9 @@ void CallTool(Profile* profile,
     return;
   }
   if (name == "search_history") {
-    SearchHistory(profile, arguments, std::move(done));
+    SpacesController* window = CurrentWindow(profile);
+    SearchHistory(window ? window->active_profile() : profile, arguments,
+                  std::move(done));
     return;
   }
   if (name == "list_spaces") {

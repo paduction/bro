@@ -20,10 +20,12 @@
 #include "base/task/thread_pool.h"
 #include "base/uuid.h"
 #include "bro/browser/focus/focus_session.h"
+#include "bro/browser/import/import_source.h"
 #include "bro/browser/shortcuts/shortcut_service.h"
 #include "bro/browser/spaces/arc_import.h"
 #include "bro/browser/spaces/link_rules.h"
 #include "bro/browser/spaces/notification_count.h"
+#include "bro/browser/profiles/space_profiles.h"
 #include "bro/browser/spaces/space_partitions.h"
 #include "bro/browser/sync/bro_sync_service.h"
 #include "bro/browser/sync/icloud_passwords.h"
@@ -76,6 +78,7 @@
 #include "chrome/browser/ui/tabs/alert/tab_alert_controller.h"
 #include "chrome/browser/ui/tabs/split_tab_metrics.h"
 #include "chrome/browser/ui/tabs/tab_enums.h"
+#include "chrome/browser/ui/tabs/tab_muted_utils.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/common/webui_url_constants.h"
 #include "components/favicon/core/favicon_service.h"
@@ -116,6 +119,25 @@ using spaces::kPinnedKey;
 using spaces::kSpaceKey;
 
 namespace {
+
+// A Space's name compared as the sync's first join does: case and French
+// accents aside ("perso" is "Perso").
+std::string FoldedName(const std::string& name) {
+  std::u16string folded = base::i18n::ToLower(base::UTF8ToUTF16(name));
+  for (char16_t& c : folded) {
+    switch (c) {
+      case u'à': case u'â': case u'ä': c = u'a'; break;
+      case u'é': case u'è': case u'ê': case u'ë': c = u'e'; break;
+      case u'î': case u'ï': c = u'i'; break;
+      case u'ô': case u'ö': c = u'o'; break;
+      case u'ù': case u'û': case u'ü': c = u'u'; break;
+      case u'ç': c = u'c'; break;
+      default: break;
+    }
+  }
+  return base::UTF16ToUTF8(
+      base::TrimWhitespace(folded, base::TRIM_ALL));
+}
 
 // --bro-idle-seconds=FREEZE,SLEEP (tests): instead of kFreezeAfter and
 // kSleepAfter.
@@ -581,9 +603,9 @@ SpacesController::SpacesController(BrowserWindowInterface* browser)
     pref_registrar_.Add(spaces::kLittleBroPref,
                         base::BindRepeating(&ApplyLittleBroHotKey, prefs));
   }
-  // New tabs open in the shown Space's storage partition (separate Spaces).
-  spaces::SetNewTabPartitionProvider(
-      browser_, base::BindRepeating(&SpacesController::NewTabPartition,
+  // New tabs open in the shown Space's profile.
+  profiles::SetNewTabProfile(
+      browser_, base::BindRepeating(&SpacesController::NewTabProfile,
                                     base::Unretained(this)));
   // The sidebar's archive box follows the archive (every window adds to it).
   pref_registrar_.Add(spaces::kArchivePref,
@@ -649,7 +671,7 @@ SpacesController::SpacesController(BrowserWindowInterface* browser)
 }
 
 SpacesController::~SpacesController() {
-  spaces::SetNewTabPartitionProvider(browser_, spaces::PartitionProvider());
+  profiles::SetNewTabProfile(browser_, profiles::IdProvider());
   // The other windows listed this one's tabs: once it is gone, again.
   std::vector<base::WeakPtr<SpacesController>> others;
   for (SpacesController* window : ProfileWindows()) {
@@ -682,6 +704,10 @@ SpacesController::~SpacesController() {
 
 Profile* SpacesController::profile() {
   return browser_->GetProfile();
+}
+
+Profile* SpacesController::active_profile() {
+  return profiles::Get(profile(), active_space().profile);
 }
 
 const spaces::Space& SpacesController::active_space() const {
@@ -1064,12 +1090,7 @@ bool SpacesController::IsGridFavoriteTab(const tabs::TabInterface* tab) const {
 bool SpacesController::IsSharedFavoriteTab(
     const tabs::TabInterface* tab) const {
   const spaces::Favorite* favorite = FavoriteOf(tab);
-  return favorite && favorite->space_id.empty();
-}
-
-std::string SpacesController::FavoritePartition() const {
-  return active_space().own_favorites ? active_space().partition
-                                      : std::string();
+  return favorite && !HasSpace(favorite->space_id);
 }
 
 void SpacesController::OpenFavorite(const std::string& favorite_id) {
@@ -1091,9 +1112,6 @@ void SpacesController::OpenFavorite(const std::string& favorite_id) {
   if (it == favorites_.end()) {
     return;
   }
-  // A shared favorite belongs to no Space: the profile's partition.
-  base::AutoReset<std::optional<std::string>> partition(&next_tab_partition_,
-                                                        FavoritePartition());
   content::WebContents* contents = chrome::AddSelectedTabWithURL(
       browser_, GURL(it->url), ui::PAGE_TRANSITION_AUTO_BOOKMARK);
   if (tabs::TabInterface* tab =
@@ -1171,8 +1189,6 @@ void SpacesController::OpenInFavorite(const std::string& favorite_id,
   if (!std::ranges::contains(favorites_, favorite_id, &spaces::Favorite::id)) {
     return;
   }
-  base::AutoReset<std::optional<std::string>> partition(&next_tab_partition_,
-                                                        FavoritePartition());
   content::WebContents* contents = chrome::AddSelectedTabWithURL(
       browser_, url, ui::PAGE_TRANSITION_TYPED);
   if (tabs::TabInterface* tab =
@@ -2097,6 +2113,7 @@ SpacesController::TabState SpacesController::StateOf(
   if (const auto* page = webkit::WebKitPage::FromWebContents(contents)) {
     state.audible |= page->IsPlaying();
   }
+  state.muted = contents->IsAudioMuted();
   state.news = news_tabs_.contains(tab->GetHandle());
   return state;
 }
@@ -2160,6 +2177,7 @@ void SpacesController::ActivateSpace(const std::string& space_id) {
 
 void SpacesController::AddSpace() {
   spaces::Space space = spaces::MakeNewSpace(spaces_);
+  space.profile = active_space().profile;
   const std::string id = space.id;
   spaces_.push_back(std::move(space));
   SaveSpaces();
@@ -2269,27 +2287,10 @@ void SpacesController::DeleteSpace(const std::string& space_id) {
       SetTabValue(tab, kSpaceKey, fallback);
     }
   }
-  const std::string partition = spaces::PartitionOfSpace(
-      profile()->GetPrefs(), space_id);
   std::erase_if(spaces_,
                 [&](const spaces::Space& s) { return s.id == space_id; });
   const bool was_active = active_space_id_ == space_id;
   SaveSpaces();
-  // Its sign-ins and site data go, unless another Space shares them (once
-  // its tabs have reopened in their new Space's).
-  if (!partition.empty() &&
-      !std::ranges::contains(spaces_, partition, &spaces::Space::partition)) {
-    base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(
-        FROM_HERE,
-        base::BindOnce(
-            [](base::WeakPtr<Profile> profile, std::string partition) {
-              if (profile) {
-                spaces::ClearPartition(profile.get(), partition);
-              }
-            },
-            profile()->GetWeakPtr(), partition),
-        base::Seconds(5));
-  }
   if (was_active) {
     active_space_id_.clear();
     ActivateSpace(fallback);
@@ -2324,8 +2325,6 @@ void SpacesController::CloseTab(tabs::TabInterface* tab) {
 
 tabs::TabInterface* SpacesController::OpenTab(const GURL& url,
                                              bool foreground) {
-  base::AutoReset<std::optional<std::string>> partition(
-      &next_tab_partition_, active_space().partition);
   content::WebContents* contents = chrome::AddAndReturnTabAt(
       browser_, url, /*index=*/-1, foreground);
   return contents ? tabs::TabInterface::MaybeGetFromContents(contents)
@@ -2349,6 +2348,11 @@ void SpacesController::OpenSearchHome() {
     return;
   }
   OpenInNewTab(home);
+}
+
+void SpacesController::SetMuted(tabs::TabInterface* tab, bool muted) {
+  SetTabAudioMuted(tab->GetContents(), muted, TabMutedReason::kAudioIndicator,
+                   std::string());
 }
 
 void SpacesController::DuplicateTab(tabs::TabInterface* tab) {
@@ -2404,8 +2408,6 @@ void SpacesController::ShowSpaceHome() {
       return;
     }
   }
-  base::AutoReset<std::optional<std::string>> partition(
-      &next_tab_partition_, active_space().partition);
   content::WebContents* contents = chrome::AddAndReturnTabAt(
       browser_, GURL(chrome::kChromeUINewTabURL), /*index=*/-1,
       /*foreground=*/true);
@@ -2992,33 +2994,75 @@ size_t CountSites(const spaces::PinnedTree& tree) {
 
 }  // namespace
 
-std::string SpacesController::NewTabPartition() const {
-  return next_tab_partition_ ? *next_tab_partition_
-                             : active_space().partition;
+std::string SpacesController::NewTabProfile() const {
+  return active_space().profile;
 }
 
-std::string SpacesController::ExpectedPartition(
-    tabs::TabInterface* tab) const {
-  if (IsSharedFavoriteTab(tab)) {
-    return std::string();
+std::string SpacesController::ExpectedProfile(tabs::TabInterface* tab) const {
+  // A shared favorite is of a profile, not of a Space.
+  if (const spaces::Favorite* favorite = FavoriteOf(tab)) {
+    for (const spaces::Space& space : spaces_) {
+      if (FavoriteScope(space.id) == favorite->space_id) {
+        return space.profile;
+      }
+    }
   }
   const std::string space = SpaceOf(tab);
   auto it = std::ranges::find(spaces_, space, &spaces::Space::id);
-  return it != spaces_.end() ? it->partition : std::string();
+  return it != spaces_.end() ? it->profile : std::string();
 }
 
-void SpacesController::EnsurePartition(tabs::TabHandle handle) {
+std::string SpacesController::SpaceOfNewTab(content::WebContents* contents) {
+  const std::string profile_id =
+      profiles::IdOf(contents->GetBrowserContext());
+  if (profile()->IsOffTheRecord() ||
+      profile_id == spaces::ProfileOfTab(profile()->GetPrefs(),
+                                         active_space_id_, std::string())) {
+    return active_space_id_;
+  }
+  // The page that opened it, even without a window.opener ("noopener").
+  content::WebContents* opener =
+      contents->HasOpener()
+          ? content::WebContents::FromRenderFrameHost(contents->GetOpener())
+          : contents->GetFirstWebContentsInLiveOriginalOpenerChain();
+  // A page of the common profile nothing opened: meant for the shown Space.
+  if (!opener && profile_id.empty()) {
+    return active_space_id_;
+  }
+  std::string found;
+  if (const int index = opener ? model_->GetIndexOfWebContents(opener)
+                               : TabStripModel::kNoTab;
+      index != TabStripModel::kNoTab) {
+    found = SpaceOf(model_->GetTabAtIndex(index));
+  }
+  std::string first;
+  for (const spaces::Space& space : spaces_) {
+    if (space.profile != profile_id) {
+      continue;
+    }
+    if (space.id == found) {
+      return found;
+    }
+    if (first.empty()) {
+      first = space.id;
+    }
+  }
+  return first.empty() ? active_space_id_ : first;
+}
+
+void SpacesController::EnsureProfile(tabs::TabHandle handle) {
   tabs::TabInterface* tab = handle.Get();
-  if (!tab || model_->GetIndexOfTab(tab) == TabStripModel::kNoTab) {
+  if (!tab || model_->GetIndexOfTab(tab) == TabStripModel::kNoTab ||
+      profile()->IsOffTheRecord()) {
     return;
   }
   content::WebContents* old_contents = tab->GetContents();
   TagHistory(tab);
-  const std::string partition = ExpectedPartition(tab);
-  if (spaces::PartitionOf(old_contents) == partition) {
+  Profile* context = profiles::Find(profile(), ExpectedProfile(tab));
+  if (!context || old_contents->GetBrowserContext() == context) {
     return;
   }
-  // Its history, without the pages' state (it belongs to the old storage).
+  // Its history, without the pages' state (it belongs to the old profile).
   content::NavigationController& old_controller =
       old_contents->GetController();
   std::vector<std::unique_ptr<content::NavigationEntry>> entries;
@@ -3058,12 +3102,8 @@ void SpacesController::EnsurePartition(tabs::TabHandle handle) {
     selected = entries.size() - 1;
   }
   const GURL url = entries.empty() ? GURL() : entries[selected]->GetURL();
-  content::BrowserContext* context = profile();
-  scoped_refptr<content::SiteInstance> site_instance =
-      spaces::SiteInstanceFor(context, partition, url);
   content::WebContents::CreateParams params(
-      context, site_instance ? site_instance
-                             : content::SiteInstance::CreateForURL(context, url));
+      context, content::SiteInstance::CreateForURL(context, url));
   params.initially_hidden = !IsShown(tab);
   std::unique_ptr<content::WebContents> contents =
       content::WebContents::Create(params);
@@ -3091,20 +3131,138 @@ void SpacesController::TagHistory(tabs::TabInterface* tab) {
   }
 }
 
-void SpacesController::SetSpacePartition(const std::string& space_id,
-                                         const std::string& partition) {
-  auto it = std::ranges::find(spaces_, space_id, &spaces::Space::id);
-  if (it == spaces_.end() || it->partition == partition) {
+void SpacesController::EnsureProfiles() {
+  std::vector<tabs::TabHandle> tabs;
+  for (int i = 0; i < model_->count(); ++i) {
+    tabs.push_back(model_->GetTabAtIndex(i)->GetHandle());
+  }
+  for (tabs::TabHandle tab : tabs) {
+    EnsureProfile(tab);
+  }
+}
+
+void SpacesController::SetSpaceProfile(const std::string& space_id,
+                                       const std::string& profile_id) {
+  // Loaded first: its tabs open again in it at once.
+  profiles::Load(
+      profile(), profile_id,
+      base::BindOnce(
+          [](base::WeakPtr<SpacesController> self, std::string space_id,
+             std::string profile_id, Profile* loaded) {
+            if (!self || !loaded) {
+              return;
+            }
+            auto it =
+                std::ranges::find(self->spaces_, space_id, &spaces::Space::id);
+            if (it == self->spaces_.end() || it->profile == profile_id) {
+              return;
+            }
+            self->ShareFavoritesWith(profile_id);
+            // Saved before it changes here: every window, this one too,
+            // moves its favorites' tabs and opens the Space's again in the
+            // profile (OnSpacesPrefChanged).
+            std::vector<spaces::Space> spaces = self->spaces_;
+            spaces[it - self->spaces_.begin()].profile = profile_id;
+            spaces::SaveSpaces(self->profile()->GetPrefs(), spaces);
+          },
+          weak_factory_.GetWeakPtr(), space_id, profile_id));
+}
+
+void SpacesController::ShareFavoritesWith(const std::string& profile_id) {
+  const std::string scope = spaces::SharedFavoritesOf(profile_id);
+  if (scope.empty() || std::ranges::contains(all_favorites_, scope,
+                                             &spaces::Favorite::space_id)) {
     return;
   }
-  it->partition = partition;
-  SaveSpaces();
-  for (int i = 0; i < model_->count(); ++i) {
-    tabs::TabInterface* tab = model_->GetTabAtIndex(i);
-    if (SpaceOf(tab) == space_id) {
-      EnsurePartition(tab->GetHandle());
+  std::vector<spaces::Favorite> copies;
+  for (const spaces::Favorite& shared : all_favorites_) {
+    if (shared.space_id.empty()) {
+      spaces::Favorite copy = spaces::MakeFavorite(shared.title, shared.url);
+      copy.size = shared.size;
+      copy.space_id = scope;
+      copies.push_back(std::move(copy));
     }
   }
+  if (!copies.empty()) {
+    std::ranges::move(copies, std::back_inserter(all_favorites_));
+    spaces::SaveFavorites(profile()->GetPrefs(), all_favorites_);
+  }
+}
+
+std::vector<spaces::SpaceProfile> SpacesController::SpaceProfiles() const {
+  return spaces::LoadSpaceProfiles(
+      const_cast<SpacesController*>(this)->profile()->GetPrefs());
+}
+
+std::string SpacesController::AddSpaceProfile(const std::string& name) {
+  std::vector<spaces::SpaceProfile> all = SpaceProfiles();
+  // Short: it names a folder.
+  const std::string id =
+      base::Uuid::GenerateRandomV4().AsLowercaseString().substr(0, 8);
+  all.push_back({id, name});
+  spaces::SaveSpaceProfiles(profile()->GetPrefs(), all);
+  return id;
+}
+
+std::string SpacesController::FreeProfileName(const std::string& wanted) const {
+  const std::vector<spaces::SpaceProfile> all = SpaceProfiles();
+  std::string name = wanted;
+  for (int n = 2;
+       FoldedName(name) == FoldedName(base::UTF16ToUTF8(Tr(u"Commun"))) ||
+       std::ranges::any_of(all,
+                           [&](const spaces::SpaceProfile& each) {
+                             return FoldedName(each.name) == FoldedName(name);
+                           });
+       ++n) {
+    name = base::StrCat({wanted, " ", base::NumberToString(n)});
+  }
+  return name;
+}
+
+void SpacesController::DeleteSpaceProfile(const std::string& id) {
+  if (id.empty()) {
+    return;
+  }
+  PrefService* prefs = profile()->GetPrefs();
+  std::vector<spaces::Space> spaces = spaces_;
+  for (spaces::Space& space : spaces) {
+    if (space.profile == id) {
+      space.profile.clear();
+    }
+  }
+  // Every window opens their tabs again in the common profile (posted).
+  spaces::SaveSpaces(prefs, spaces);
+  if (std::erase_if(all_favorites_, [&](const spaces::Favorite& favorite) {
+        return favorite.space_id == spaces::SharedFavoritesOf(id);
+      }) > 0) {
+    spaces::SaveFavorites(prefs, all_favorites_);
+  }
+  std::vector<spaces::SpaceProfile> all = SpaceProfiles();
+  std::erase_if(all, [&](const spaces::SpaceProfile& each) {
+    return each.id == id;
+  });
+  spaces::SaveSpaceProfiles(prefs, all);
+  // Once they are gone from it.
+  base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+      FROM_HERE, base::BindOnce(
+                     [](base::WeakPtr<Profile> profile, const std::string& id) {
+                       if (profile) {
+                         profiles::Delete(profile.get(), id);
+                       }
+                     },
+                     profile()->GetWeakPtr(), id));
+}
+
+void SpacesController::RenameSpaceProfile(const std::string& id,
+                                          const std::string& name) {
+  std::vector<spaces::SpaceProfile> all = SpaceProfiles();
+  auto it = std::ranges::find(all, id, &spaces::SpaceProfile::id);
+  if (it == all.end() || name.empty()) {
+    return;
+  }
+  it->name = name;
+  spaces::SaveSpaceProfiles(profile()->GetPrefs(), all);
+  NotifyChanged();
 }
 
 void SpacesController::SetSpaceSearch(const std::string& space_id,
@@ -3129,6 +3287,7 @@ void SpacesController::SetSearchEngine(const std::string& keyword) {
         engine != service->GetDefaultSearchProvider()) {
       service->SetUserSelectedDefaultSearchProvider(
           const_cast<TemplateURL*>(engine));
+      profiles::ShareSearchEngine(profile());
       break;
     }
   }
@@ -3252,15 +3411,6 @@ GURL SpacesController::SearchUrl(const std::u16string& terms) const {
       TemplateURLRef::SearchTermsArgs(terms), service->search_terms_data()));
 }
 
-void SpacesController::SeparateSpace(const std::string& space_id) {
-  const bool taken = std::ranges::any_of(spaces_, [&](const spaces::Space& s) {
-    return s.id != space_id && s.partition == space_id;
-  });
-  SetSpacePartition(space_id, taken ? base::Uuid::GenerateRandomV4()
-                                          .AsLowercaseString()
-                                    : space_id);
-}
-
 void SpacesController::OpenInNewTab(const GURL& url) {
   content::WebContents* contents = chrome::AddSelectedTabWithURL(
       browser_, url, ui::PAGE_TRANSITION_AUTO_TOPLEVEL);
@@ -3363,7 +3513,7 @@ void SpacesController::ShowPages(const std::vector<GURL>& urls,
 
 void SpacesController::OpenInSpace(const std::string& space_id,
                                    const GURL& url) {
-  // Shown first: the new tab is the Space's, in its partition.
+  // Shown first: the new tab is the Space's, in its profile.
   if (HasSpace(space_id)) {
     SetActiveSpace(space_id);
   }
@@ -3418,29 +3568,6 @@ void SpacesController::AdoptNextToShown(
   }
 }
 
-namespace {
-
-// A Space's name compared as the sync's first join does: case and French
-// accents aside ("perso" is "Perso").
-std::string FoldedName(const std::string& name) {
-  std::u16string folded = base::i18n::ToLower(base::UTF8ToUTF16(name));
-  for (char16_t& c : folded) {
-    switch (c) {
-      case u'à': case u'â': case u'ä': c = u'a'; break;
-      case u'é': case u'è': case u'ê': case u'ë': c = u'e'; break;
-      case u'î': case u'ï': c = u'i'; break;
-      case u'ô': case u'ö': c = u'o'; break;
-      case u'ù': case u'û': case u'ü': c = u'u'; break;
-      case u'ç': c = u'c'; break;
-      default: break;
-    }
-  }
-  return base::UTF16ToUTF8(
-      base::TrimWhitespace(folded, base::TRIM_ALL));
-}
-
-}  // namespace
-
 // static
 std::optional<SpacesController::ImportedSpaces>
 SpacesController::ReadArcSpaces() {
@@ -3473,7 +3600,14 @@ SpacesController::ReadArcSpaces() {
       profile.empty() ? std::vector<spaces::SiteIcon>()
                       : spaces::ReadChromiumIcons(
                             profile.Append("Favicons"), pages);
-  return ImportedSpaces{std::move(*arc), std::move(icons)};
+  // The profiles of the other Spaces than the first one's.
+  std::map<std::string, std::string> names = importer::ArcProfileNames();
+  const std::string& first = arc->profile_folders.front();
+  std::erase_if(names, [&](const auto& each) {
+    return first.empty() || each.first == first ||
+           !std::ranges::contains(arc->profile_folders, each.first);
+  });
+  return ImportedSpaces{std::move(*arc), std::move(icons), std::move(names)};
 }
 
 void SpacesController::ImportFromArc(
@@ -3519,6 +3653,40 @@ SpacesController::ArcImportResult SpacesController::AddImportedSpaces(
     }
     return ids;
   }();
+  // Arc's profiles, each a profile of Bro's: by its name, for one imported
+  // before.
+  std::map<std::string, std::string> made;
+  auto profile_of = [&](size_t i) {
+    const std::string folder = i < imported.profile_folders.size()
+                                   ? imported.profile_folders[i]
+                                   : std::string();
+    auto name = read.profile_names.find(folder);
+    if (name == read.profile_names.end() || profile()->IsOffTheRecord()) {
+      return std::string();
+    }
+    std::string& id = made[folder];
+    if (id.empty()) {
+      const std::string wanted =
+          name->second.empty() ? imported.spaces[i].name : name->second;
+      for (const spaces::SpaceProfile& each : SpaceProfiles()) {
+        if (FoldedName(each.name) == FoldedName(wanted)) {
+          id = each.id;
+        }
+      }
+      if (id.empty()) {
+        id = AddSpaceProfile(FreeProfileName(wanted));
+      }
+    }
+    return id;
+  };
+  // The common profile's favorites are its Spaces', not those of Arc's
+  // default profile, when they differ.
+  if (!read.profile_names.empty() && !imported.space_favorites.empty()) {
+    imported.favorites = imported.space_favorites.front();
+    for (spaces::Favorite& favorite : imported.favorites) {
+      favorite.id = spaces::MakeFavorite(favorite.title, favorite.url).id;
+    }
+  }
   std::set<std::string> matched;
   // The Bro Space each Arc Space went to.
   std::vector<std::string> targets;
@@ -3546,10 +3714,12 @@ SpacesController::ArcImportResult SpacesController::AddImportedSpaces(
         name = arc_space.name + " " + base::NumberToString(n);
       }
       arc_space.name = std::move(name);
+      arc_space.profile = profile_of(i);
       // Its own favorites when its Arc profile's are not the
       // shared ones.
       arc_space.own_favorites =
           i < imported.space_favorites.size() &&
+          arc_space.profile.empty() &&
           !std::ranges::equal(imported.space_favorites[i],
                               imported.favorites, {},
                               &spaces::Favorite::url,
@@ -3561,6 +3731,10 @@ SpacesController::ArcImportResult SpacesController::AddImportedSpaces(
       continue;
     }
     targets.push_back(it->id);
+    // One the user already had keeps its profile.
+    if (untouched_defaults) {
+      it->profile = profile_of(i);
+    }
     const spaces::PinnedTree whole = it->pinned;
     result.pinned += MergePinned(it->pinned, arc_space.pinned, whole);
   }
@@ -3616,7 +3790,15 @@ SpacesController::ArcImportResult SpacesController::AddImportedSpaces(
   for (size_t i = 0; i < imported.space_favorites.size() &&
                      i < targets.size();
        ++i) {
-    add(imported.space_favorites[i], targets[i]);
+    auto it = std::ranges::find(spaces_, targets[i], &spaces::Space::id);
+    const std::string profile_id =
+        it == spaces_.end() ? std::string() : it->profile;
+    add(imported.space_favorites[i],
+        profile_id.empty() ? targets[i]
+                           : spaces::SharedFavoritesOf(profile_id));
+    if (!profile_id.empty() && i < imported.profile_folders.size()) {
+      result.profiles.emplace(imported.profile_folders[i], profile_id);
+    }
   }
   spaces::SaveFavorites(profile()->GetPrefs(),
                         all_favorites_);
@@ -3766,6 +3948,59 @@ void SpacesController::RenameEntry(const std::string& entry_id,
   }
 }
 
+bool SpacesController::IsAwayFromLink(tabs::TabInterface* tab,
+                                      const std::string& entry_id) const {
+  const spaces::PinnedEntry* entry =
+      spaces::FindEntry(active_space().pinned, entry_id);
+  content::NavigationEntry* page =
+      tab ? tab->GetContents()->GetController().GetLastCommittedEntry()
+          : nullptr;
+  if (!entry || entry->is_folder() || !page || page->IsInitialEntry() ||
+      !page->GetVirtualURL().is_valid() || IsHomeTab(tab)) {
+    return false;
+  }
+  const GURL link(entry->url);
+  if (spaces::IsSameLink(link, page->GetVirtualURL())) {
+    return false;
+  }
+  // Where the link itself leads (a sign-in's return, "/" to "/home").
+  return std::ranges::none_of(
+      page->GetRedirectChain(),
+      [&](const GURL& url) { return spaces::IsSameLink(link, url); });
+}
+
+void SpacesController::ReturnToLink(std::string entry_id) {
+  const spaces::PinnedEntry* entry =
+      spaces::FindEntry(active_space().pinned, entry_id);
+  tabs::TabInterface* tab = SharedTabForEntry(entry_id);
+  if (!entry || !tab) {
+    return;
+  }
+  const GURL link(entry->url);
+  ActivateTab(tab);
+  tab->GetContents()->GetController().LoadURL(
+      link, content::Referrer(), ui::PAGE_TRANSITION_AUTO_BOOKMARK,
+      std::string());
+}
+
+void SpacesController::UpdateLink(const std::string& entry_id) {
+  tabs::TabInterface* tab = SharedTabForEntry(entry_id);
+  spaces::PinnedEntry* entry =
+      spaces::FindEntry(mutable_active_space().pinned, entry_id);
+  if (!entry || !tab) {
+    return;
+  }
+  const GURL url = tab->GetContents()->GetLastCommittedURL();
+  if (!url.is_valid() || url.is_empty()) {
+    return;
+  }
+  entry->url = url.spec();
+  if (!entry->renamed) {
+    entry->title = base::UTF16ToUTF8(tab->GetContents()->GetTitle());
+  }
+  SaveSpaces();
+}
+
 void SpacesController::SetFolderHue(const std::string& folder_id,
                                    std::optional<int> hue) {
   spaces::PinnedEntry* folder =
@@ -3840,7 +4075,8 @@ void SpacesController::OnTabStripModelChanged(
         std::optional<std::string> space =
             spaces::GetTabValue(inserted.tab->GetHandle(), kSpaceKey);
         SetTabValue(inserted.tab, kSpaceKey,
-                    space && HasSpace(*space) ? *space : active_space_id_);
+                    space && HasSpace(*space) ? *space
+                                              : SpaceOfNewTab(inserted.contents));
         // Opened from a favorite's tab on its site (a YouTube video in a new
         // tab): it joins the favorite (the prototype's grouped videos), while
         // the favorite has room.
@@ -4530,11 +4766,18 @@ void SpacesController::ForgetSite(const GURL& url) {
       spaces::RemoveFromArchive(prefs, tab.url, tab.archived);
     }
   }
-  std::vector<std::string> partitions;
+  // In every profile of the Spaces.
+  std::set<Profile*> others;
   for (const spaces::Space& space : spaces_) {
-    partitions.push_back(space.partition);
+    if (Profile* other = profiles::Find(profile(), space.profile);
+        other && other != profile()) {
+      others.insert(other);
+    }
   }
-  bro::ForgetSite(profile(), domain, partitions,
+  for (Profile* other : others) {
+    bro::ForgetSite(other, domain, {}, base::DoNothing());
+  }
+  bro::ForgetSite(profile(), domain, {},
                   base::BindOnce(
                       [](std::string domain) {
                         VLOG(1) << "Bro: " << domain << " oublié";
@@ -4546,8 +4789,6 @@ void SpacesController::RestoreArchived(const spaces::ArchivedTab& tab) {
   spaces::RemoveFromArchive(profile()->GetPrefs(), tab.url, tab.archived);
   // In the Space shown, whichever it was archived from: reopening a page
   // never switches Space.
-  base::AutoReset<std::optional<std::string>> partition(
-      &next_tab_partition_, active_space().partition);
   content::WebContents* contents = chrome::AddSelectedTabWithURL(
       browser_, GURL(tab.url), ui::PAGE_TRANSITION_AUTO_BOOKMARK);
   tabs::TabInterface* restored =
@@ -4615,10 +4856,10 @@ void SpacesController::SetTabValue(tabs::TabInterface* tab,
                                    const std::string& value) {
   spaces::SetTabValue(tab->GetHandle(), key, value);
   // A tab that changed Space, or joined or left a favorite: in the right
-  // storage partition (once the other values it gets with it are set).
+  // profile (once the other values it gets with it are set).
   if (key == kSpaceKey || key == kFavoriteKey) {
     base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
-        FROM_HERE, base::BindOnce(&SpacesController::EnsurePartition,
+        FROM_HERE, base::BindOnce(&SpacesController::EnsureProfile,
                                   weak_factory_.GetWeakPtr(), tab->GetHandle()));
   }
   // Persist it now; SessionService re-adds it on rebuilds (patch 0012).
@@ -4735,9 +4976,22 @@ void SpacesController::OnSpacesPrefChanged() {
   // another window).
   UpdateGridFavorites();
   RelinkFavoriteTabs(favorite_tabs);
+  // A profile chosen on another Mac: its tabs open again in it once loaded.
+  for (const spaces::Space& space : spaces_) {
+    if (!profile()->IsOffTheRecord() &&
+        !profiles::Find(profile(), space.profile)) {
+      profiles::Load(profile(), space.profile,
+                     base::BindOnce(
+                         [](base::WeakPtr<SpacesController> self, Profile*) {
+                           if (self) {
+                             self->EnsureProfiles();
+                           }
+                         },
+                         weak_factory_.GetWeakPtr()));
+    }
+  }
   // A Space deleted from another window: its tabs here go to the active one.
-  // A Space now sharing another's sign-ins (from another window): its tabs
-  // here move to that storage too.
+  // A Space now of another profile: its tabs here open again in it.
   for (int i = 0; i < model_->count(); ++i) {
     tabs::TabInterface* tab = model_->GetTabAtIndex(i);
     if (!IsSharedFavoriteTab(tab) && !HasSpace(SpaceOf(tab))) {
@@ -4745,7 +4999,7 @@ void SpacesController::OnSpacesPrefChanged() {
     } else {
       base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
           FROM_HERE,
-          base::BindOnce(&SpacesController::EnsurePartition,
+          base::BindOnce(&SpacesController::EnsureProfile,
                          weak_factory_.GetWeakPtr(), tab->GetHandle()));
     }
   }
@@ -4791,7 +5045,7 @@ void SpacesController::SetOwnFavorites(const std::string& space_id,
                                     &spaces::Favorite::space_id)) {
     std::vector<spaces::Favorite> copies;
     for (const spaces::Favorite& shared : all_favorites_) {
-      if (shared.space_id.empty()) {
+      if (shared.space_id == spaces::SharedFavoritesOf(it->profile)) {
         spaces::Favorite copy = spaces::MakeFavorite(shared.title, shared.url);
         copy.size = shared.size;
         copy.space_id = space_id;
@@ -4817,13 +5071,24 @@ void SpacesController::UseFavoritesEverywhere(const std::string& space_id) {
   const std::string scope = FavoriteScope(space_id);
   const std::vector<FavoriteTab> open = OpenFavoriteTabs();
   // The new shared list: this Space's, as they are (their ids too: their
-  // open tabs stay theirs).
+  // open tabs stay theirs). The other profiles keep theirs.
+  const std::string profile_id =
+      std::ranges::find(spaces_, space_id, &spaces::Space::id)->profile;
+  const std::string everywhere = spaces::SharedFavoritesOf(profile_id);
+  auto of_profile = [&](const std::string& list) {
+    return list == everywhere ||
+           std::ranges::any_of(spaces_, [&](const spaces::Space& space) {
+             return space.id == list && space.profile == profile_id;
+           });
+  };
   std::vector<spaces::Favorite> kept;
   for (const spaces::Favorite& favorite : all_favorites_) {
     if (favorite.space_id == scope) {
       spaces::Favorite shared = favorite;
-      shared.space_id.clear();
+      shared.space_id = everywhere;
       kept.push_back(std::move(shared));
+    } else if (!of_profile(favorite.space_id)) {
+      kept.push_back(favorite);
     }
   }
   // The tabs of the favorites deleted: relinked below, by their site.
@@ -4840,7 +5105,9 @@ void SpacesController::UseFavoritesEverywhere(const std::string& space_id) {
   spaces::SaveFavorites(prefs, all_favorites_);
   std::vector<spaces::Space> spaces = spaces_;
   for (spaces::Space& space : spaces) {
-    space.own_favorites = false;
+    if (space.profile == profile_id) {
+      space.own_favorites = false;
+    }
   }
   // Every window, this one too, moves its favorites' tabs
   // (OnSpacesPrefChanged).
@@ -4863,9 +5130,12 @@ std::vector<std::string> SpacesController::SpacesWithOtherFavorites(
     return urls;
   };
   const std::vector<std::string> mine = urls_of(scope);
+  auto it = std::ranges::find(spaces_, space_id, &spaces::Space::id);
+  const std::string profile_id =
+      it == spaces_.end() ? std::string() : it->profile;
   std::vector<std::string> names;
   for (const spaces::Space& space : spaces_) {
-    if (space.id == space_id) {
+    if (space.id == space_id || space.profile != profile_id) {
       continue;
     }
     const std::vector<std::string> theirs = urls_of(FavoriteScope(space.id));
@@ -4879,7 +5149,10 @@ std::vector<std::string> SpacesController::SpacesWithOtherFavorites(
 std::string SpacesController::FavoriteScope(
     const std::string& space_id) const {
   auto it = std::ranges::find(spaces_, space_id, &spaces::Space::id);
-  return it != spaces_.end() && it->own_favorites ? space_id : std::string();
+  if (it == spaces_.end()) {
+    return std::string();
+  }
+  return it->own_favorites ? space_id : spaces::SharedFavoritesOf(it->profile);
 }
 
 bool SpacesController::IsShownFavoriteList(const std::string& scope) const {
@@ -4894,7 +5167,7 @@ std::vector<SpacesController::FavoriteTab> SpacesController::OpenFavoriteTabs()
   for (int i = 0; i < model_->count(); ++i) {
     tabs::TabInterface* tab = model_->GetTabAtIndex(i);
     if (const spaces::Favorite* favorite = FavoriteOf(tab)) {
-      open.push_back({tab, favorite->url, favorite->space_id.empty()});
+      open.push_back({tab, favorite->url, !HasSpace(favorite->space_id)});
     }
   }
   return open;

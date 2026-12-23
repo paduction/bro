@@ -5,6 +5,7 @@
 #include "base/task/sequenced_task_runner.h"
 #include "bro/browser/spaces/spaces_prefs.h"
 #include "bro/browser/ui/bro_design_tokens.h"
+#include "bro/browser/ui/video_pip.h"
 #include "cc/paint/paint_flags.h"
 #include "components/prefs/pref_service.h"
 #include "ui/base/metadata/metadata_impl_macros.h"
@@ -60,6 +61,10 @@ class PipDockCard::Dock : public PipDock {
     return card_ ? card_->accent_.Run() : SK_ColorBLUE;
   }
   bool IsPreferred() const override {
+    // Asked for on the page in sight (VideoPip): a window, this time.
+    if (TakeNextPipFloats()) {
+      return false;
+    }
     return card_ && card_->prefs_->GetBoolean(spaces::kPipDockedPref);
   }
   void SetPreferred(bool docked) override {

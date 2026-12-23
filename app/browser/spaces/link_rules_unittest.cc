@@ -64,5 +64,23 @@ TEST(LinkRulesTest, AddReplacesAndPutsAppsFirst) {
   EXPECT_EQ(rules[1].space_id, "work");
 }
 
+TEST(LinkRulesTest, SameLink) {
+  auto same = [](const char* link, const char* page) {
+    return IsSameLink(GURL(link), GURL(page));
+  };
+  EXPECT_TRUE(same("https://bro.fr/a?b=1", "https://bro.fr/a?b=1"));
+  EXPECT_TRUE(same("http://www.bro.fr", "https://bro.fr/"));
+  EXPECT_TRUE(same("https://bro.fr/a", "https://bro.fr/a/#suite"));
+  EXPECT_TRUE(same("https://mail.fr/u/0/", "https://mail.fr/u/0/#inbox/12"));
+  EXPECT_FALSE(same("https://bro.fr/a", "https://bro.fr/b"));
+  EXPECT_FALSE(same("https://bro.fr/a?b=1", "https://bro.fr/a?b=2"));
+  EXPECT_FALSE(same("https://bro.fr/", "https://doc.bro.fr/"));
+  EXPECT_FALSE(same("http://localhost:1/", "http://localhost:2/"));
+  EXPECT_FALSE(same("https://bro.fr/", "file:///bro.fr/"));
+  // A web app's pages after the #.
+  EXPECT_FALSE(same("https://app.fr/#/home", "https://app.fr/#/settings"));
+  EXPECT_TRUE(same("https://app.fr/", "https://app.fr/#/home"));
+}
+
 }  // namespace
 }  // namespace bro::spaces

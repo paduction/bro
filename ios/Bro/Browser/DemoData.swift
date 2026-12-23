@@ -4,12 +4,16 @@ import Foundation
 /// Development aid: `-bro-demo` (a launch argument) starts with the
 /// prototype's Spaces, folders, favorites and tabs, on real sites, for
 /// screenshots and trying the gestures. Replaces the saved state.
+/// `-bro-demo-empty` with it: a first start instead, no page yet.
 enum DemoData {
   static var isRequested: Bool {
     ProcessInfo.processInfo.arguments.contains("-bro-demo")
   }
 
   static func state() -> BrowserState {
+    if ProcessInfo.processInfo.arguments.contains("-bro-demo-empty") {
+      return .firstStart(perso: String(localized: "Perso"), travail: String(localized: "Travail"))
+    }
     func site(_ id: String, _ title: String, _ url: String) -> PinnedEntry {
       var entry = PinnedEntry.site(title: title, url: url)
       entry.id = id

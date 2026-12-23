@@ -103,6 +103,9 @@ class WebKitPage : public content::WebContentsObserver,
   bool CanFloatVideo() const;
   void FloatVideo(bool floating);
   bool floating() const { return floating_; }
+  // By the user, with its tab in sight: it stays there (ui/video_pip.h).
+  void SetFloatsByHand();
+  bool floats_by_hand() const { return floats_by_hand_; }
   // While it floats: in `window`'s view, under all that Bro paints there.
   void PlaceVideo(gfx::NativeView window,
                   const gfx::Rect& bounds,
@@ -163,6 +166,7 @@ class WebKitPage : public content::WebContentsObserver,
   std::optional<GURL> expected_;
   bool shown_ = false;
   bool floating_ = false;
+  bool floats_by_hand_ = false;
   std::unique_ptr<Views> views_;
   Media media_;
   gfx::ImageSkia media_artwork_;

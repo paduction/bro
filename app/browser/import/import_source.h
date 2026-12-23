@@ -3,6 +3,7 @@
 
 #include <stddef.h>
 
+#include <map>
 #include <string>
 #include <vector>
 
@@ -58,6 +59,9 @@ struct ProfileFolder {
 };
 std::vector<ProfileFolder> ChromiumProfiles(
     const base::FilePath& user_data);
+
+// Arc's profiles, their name by their folder ("Profile 1"). Blocking.
+std::map<std::string, std::string> ArcProfileNames();
 
 // Firefox's (or Zen's): the profiles in `root` with something in them and
 // their names ("" when there is only one), the default first. Blocking.

@@ -6,6 +6,7 @@
 #include "base/memory/weak_ptr.h"
 #include "base/no_destructor.h"
 #include "base/task/sequenced_task_runner.h"
+#include "bro/browser/profiles/space_profiles.h"
 #include "bro/browser/ui/spaces_controller.h"
 #include "bro/browser/ui/webkit_pip.h"
 #include "bro/browser/webkit/webkit_page.h"
@@ -34,7 +35,7 @@ namespace {
 // Whether the automatic PiP may take `contents`' video.
 bool MayTakeVideo(content::WebContents* contents) {
   Profile* profile =
-      Profile::FromBrowserContext(contents->GetBrowserContext());
+      profiles::BroProfileOf(contents);
   return !IsAutoPipExcluded(profile, contents->GetLastCommittedURL());
 }
 
@@ -176,8 +177,9 @@ void OnActiveTabChanged(content::WebContents* old_contents,
   if (old_contents) {
     if (auto* page = webkit::WebKitPage::FromWebContents(old_contents);
         page && page->shown()) {
-      if (old_contents_audible && MayTakeVideo(old_contents) &&
-          !WebKitPip::Enter(page)) {
+      // Not again when it is there already, by hand (video_pip.h).
+      if (old_contents_audible && !page->floating() &&
+          MayTakeVideo(old_contents) && !WebKitPip::Enter(page)) {
         page->EnterPictureInPicture();
       }
       old_contents = nullptr;

@@ -16,6 +16,7 @@
 #include "base/time/time.h"
 #include "bro/browser/ai/instant_link.h"
 #include "bro/browser/focus/focus_session.h"
+#include "bro/browser/profiles/space_profiles.h"
 #include "bro/browser/shortcuts/shortcut_service.h"
 #include "bro/browser/spaces/archive.h"
 #include "bro/browser/spaces/favorites.h"
@@ -41,6 +42,7 @@
 #include "bro/browser/ui/site_boost.h"
 #include "bro/browser/ui/site_icon.h"
 #include "bro/browser/ui/spaces_controller.h"
+#include "bro/browser/ui/video_pip.h"
 #include "bro/browser/ui/update_checker.h"
 #include "bro/browser/ui/watch_panel.h"
 #include "cc/paint/paint_flags.h"
@@ -1801,11 +1803,26 @@ void CommandBar::UpdateResults() {
                    : u""});
       }
     }
+    // Its video in the mini player, or back (video_pip.h).
+    if (VideoPip* video = VideoPip::For(active->GetContents());
+        video->IsAvailable()) {
+      actions.push_back(
+          {video->IsInMiniPlayer() ? Tr(u"Remettre la vidéo dans la page")
+                                   : Tr(u"Mini lecteur"),
+           u"",
+           base::BindOnce(
+               [](base::WeakPtr<content::WebContents> contents) {
+                 if (contents) {
+                   VideoPip::For(contents.get())->Toggle();
+                 }
+               },
+               active->GetContents()->GetWeakPtr()),
+           shortcuts::ShortcutLabel(IDC_BRO_MINI_PLAYER)});
+    }
     // Sites excluded from the automatic PiP (auto_pip.h).
     if (const GURL url = active->GetContents()->GetLastCommittedURL();
         url.SchemeIsHTTPOrHTTPS()) {
-      Profile* profile = Profile::FromBrowserContext(
-          active->GetContents()->GetBrowserContext());
+      Profile* profile = profiles::BroProfileOf(active->GetContents());
       const bool excluded = IsAutoPipExcluded(profile, url);
       actions.push_back(
           {excluded ? Tr(u"Réactiver le PiP automatique sur ce site")
@@ -2058,7 +2075,7 @@ void CommandBar::UpdateResults() {
   // History comes back asynchronously; keep the previous results meanwhile.
   history_tracker_.TryCancelAll();
   if (history::HistoryService* history = HistoryServiceFactory::GetForProfile(
-          controller->profile(), ServiceAccessType::EXPLICIT_ACCESS)) {
+          controller->active_profile(), ServiceAccessType::EXPLICIT_ACCESS)) {
     history::QueryOptions options;
     options.max_count = query.empty() ? 3 : kMaxHistory;
     history->QueryHistory(
@@ -2222,8 +2239,16 @@ void CommandBar::UpdateResourceResults(const std::u16string& query) {
 void CommandBar::UpdateHistoryResults(const std::u16string& query) {
   items_.clear();
   history_tracker_.TryCancelAll();
+  // A Space's history is in its profile.
+  Profile* profile = controller_->active_profile();
+  if (history_space_) {
+    profile = profiles::Get(
+        controller_->profile(),
+        spaces::ProfileOfTab(controller_->profile()->GetPrefs(),
+                             *history_space_, std::string()));
+  }
   if (history::HistoryService* history = HistoryServiceFactory::GetForProfile(
-          controller_->profile(), ServiceAccessType::EXPLICIT_ACCESS)) {
+          profile, ServiceAccessType::EXPLICIT_ACCESS)) {
     history::QueryOptions options;
     options.max_count = 60;
     if (history_space_) {
@@ -2417,7 +2442,7 @@ void CommandBar::FetchIcons() {
         item.icon = it->second;  // Found before (or not there).
         continue;
       }
-      FetchSiteIcon(controller_->profile(), item.icon_url,
+      FetchSiteIcon(controller_->active_profile(), item.icon_url,
                     base::BindOnce(&CommandBar::OnIcon,
                                    weak_factory_.GetWeakPtr(), item.icon_url),
                     &icon_tracker_);

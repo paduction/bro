@@ -11,12 +11,12 @@ struct RootView: View {
       BrowseView()
         // The search field's keyboard is not the page's: the bar stays put.
         .ignoresSafeArea(browser.search == nil ? [] : .keyboard)
-      if browser.screen == .tabs {
+      if browser.shownScreen == .tabs {
         TabsView()
           .ignoresSafeArea(browser.search == nil ? [] : .keyboard)
           .transition(.opacity.combined(with: .scale(scale: 1.04)))
       }
-      if browser.screen == .settings {
+      if browser.shownScreen == .settings {
         SettingsView()
           .transition(.move(edge: .trailing))
       }
@@ -69,7 +69,7 @@ struct RootView: View {
       browser.newsIsDue = false
       withAnimation(.snappy) { browser.overlay = .news }
     }
-    .animation(.timingCurve(0.2, 0, 0, 1, duration: 0.25), value: browser.screen)
+    .animation(.timingCurve(0.2, 0, 0, 1, duration: 0.25), value: browser.shownScreen)
     .animation(.easeOut(duration: 0.18), value: browser.search)
     .animation(.snappy, value: browser.toast)
     .animation(.snappy, value: browser.miniPlayer?.id)
@@ -79,7 +79,7 @@ struct RootView: View {
   /// In the Tabs view, the Space's name and its dots are at the top: the
   /// message goes over the bottom bar instead.
   private var toastIsLow: Bool {
-    browser.screen == .tabs && browser.search == nil && browser.overlay == nil
+    browser.shownScreen == .tabs && browser.search == nil && browser.overlay == nil
   }
 
   /// Over the Tabs view's bar, and the mini player if there is one.
@@ -94,7 +94,7 @@ struct RootView: View {
   /// After an update, once a page is there with nothing over it (its bar
   /// is what the news is about).
   private var newsFits: Bool {
-    browser.newsIsDue && !browser.showOnboarding && browser.screen == .browse
+    browser.newsIsDue && !browser.showOnboarding && browser.shownScreen == .browse
       && browser.search == nil && browser.overlay == nil && browser.current != nil
   }
 }

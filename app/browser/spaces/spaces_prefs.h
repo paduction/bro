@@ -54,6 +54,11 @@ inline constexpr char kSignInsSharedPref[] = "bro.sign_ins_shared";
 // The storage partitions the Spaces left then, whose cookies are still to
 // join the profile's (MergeSignIns); their directories stay until then.
 inline constexpr char kPartitionsToMergePref[] = "bro.partitions_to_merge";
+// The Spaces' profiles besides the common one ({id, name}, in the order they
+// were made): profiles/space_profiles.h.
+inline constexpr char kSpaceProfilesPref[] = "bro.profiles";
+// In a Space's profile: it has had its first settings, the common one's.
+inline constexpr char kProfileMadePref[] = "bro.profile_made";
 // Whether the sidebar shows its extensions row (the grid button toggles it).
 inline constexpr char kExtensionsRowPref[] = "bro.extensions_row";
 // The pages' bars (ui/page_bar.h) show, with the address; off (⇧⌘D), it is in
@@ -152,6 +157,15 @@ struct Space {
   bool own_favorites = false;
   // Its own ambiance (SpaceTint::theme()); 0: the automatic one.
   int theme = 0;
+  // Its profile (SpaceProfile::id): its sign-ins, history, passwords and
+  // extensions; empty: the common one.
+  std::string profile;
+};
+
+// A profile the user made for some Spaces, as Arc's.
+struct SpaceProfile {
+  std::string id;
+  std::string name;
 };
 
 // A Space's ambiance: its color tints the window from the top, fading into
@@ -213,6 +227,18 @@ int NearestSpaceHue(int hue);
 // Never empty: seeds "Perso" and "Travail" on first use.
 std::vector<Space> LoadSpaces(PrefService* prefs);
 void SaveSpaces(PrefService* prefs, const std::vector<Space>& spaces);
+
+std::vector<SpaceProfile> LoadSpaceProfiles(PrefService* prefs);
+void SaveSpaceProfiles(PrefService* prefs,
+                       const std::vector<SpaceProfile>& profiles);
+// The favorites every Space of `profile` shares (Favorite::space_id): "" for
+// the common one's.
+std::string SharedFavoritesOf(const std::string& profile);
+// The profile a tab of Space `space_id` belongs in, or of the favorite
+// `favorite_id` when it is one's.
+std::string ProfileOfTab(PrefService* prefs,
+                         const std::string& space_id,
+                         const std::string& favorite_id);
 
 // A new Space with the next unused hue from the design system's palette.
 Space MakeNewSpace(const std::vector<Space>& existing);

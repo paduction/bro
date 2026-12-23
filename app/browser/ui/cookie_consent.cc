@@ -12,6 +12,7 @@
 #include "base/strings/utf_string_conversions.h"
 #include "base/values.h"
 #include "bro/adblock/grit/bro_adblock_resources.h"
+#include "bro/browser/profiles/space_profiles.h"
 #include "bro/browser/spaces/spaces_prefs.h"
 #include "bro/browser/ui/default_browser_card.h"
 #include "chrome/browser/profiles/profile.h"
@@ -39,7 +40,7 @@ bool ShouldLog() {
 }
 
 PrefService* PrefsOf(content::WebContents* contents) {
-  return Profile::FromBrowserContext(contents->GetBrowserContext())
+  return profiles::BroProfileOf(contents)
       ->GetPrefs();
 }
 
@@ -175,7 +176,7 @@ void CookieConsent::Ask() {
     return;
   }
   // The answer is kept even if the tab closes meanwhile.
-  Profile* profile = Profile::FromBrowserContext(contents->GetBrowserContext());
+  Profile* profile = profiles::BroProfileOf(contents);
   DefaultBrowserCard::Show(
       tab->GetBrowserWindowInterface(),
       base::BindOnce(&CookieConsent::OnAnswer, profile->GetWeakPtr(),

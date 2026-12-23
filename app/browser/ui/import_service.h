@@ -181,6 +181,13 @@ class ImportService : public base::SupportsUserData::Data,
 
   history::HistoryService* GetHistory();
 
+  // Arc's profiles that are now Bro's (`profiles`: by folder) are imported
+  // into them, one after the other; the rest into the common one.
+  void SplitByProfile(const std::map<std::string, std::string>& profiles);
+  // Where the kind of data being imported goes, and what it is read from.
+  Profile* target();
+  const importer::ImportSource& source() const;
+
   const raw_ptr<Profile> profile_;
   // The files are read one after the other.
   const scoped_refptr<base::SequencedTaskRunner> reader_;
@@ -189,7 +196,20 @@ class ImportService : public base::SupportsUserData::Data,
   base::WeakPtr<SpacesController> controller_;
   importer::ImportSource source_;
   // Left to import, the next one last.
-  std::vector<importer::DataType> queue_;
+  struct Job {
+    importer::DataType type;
+    // In `parts_`.
+    size_t part = 0;
+  };
+  std::vector<Job> queue_;
+  // `source_`, or its profiles by where they go: the first part's go to
+  // Bro's common profile.
+  struct Part {
+    importer::ImportSource source;
+    std::string profile;
+  };
+  std::vector<Part> parts_;
+  size_t part_ = 0;
   std::optional<ImportProgress> progress_;
   std::optional<ImportReport> report_;
   std::optional<importer::SafeStorageAnswer> key_;

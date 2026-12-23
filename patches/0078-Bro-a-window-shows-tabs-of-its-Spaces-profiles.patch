@@ -1,0 +1,1707 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Bro <contact@browith.me>
+Date: Tue, 22 Dec 2026 15:48:25 +0100
+Subject: [PATCH] Bro: a window shows tabs of its Spaces' profiles
+
+Each Space may have a Chromium profile of its own (//bro/browser/profiles).
+The window stays the common profile's; its tabs are created, restored and
+reopened in their Space's. Extensions see the tabs of their own profile, and
+the window's extensions row, pop-ups and shortcuts are those of the shown
+Space's profile.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/chrome/browser/BUILD.gn b/chrome/browser/BUILD.gn
+index 622f1aa6e1215..4dfa84ce5357d 100644
+--- a/chrome/browser/BUILD.gn
++++ b/chrome/browser/BUILD.gn
+@@ -1048,6 +1048,7 @@ source_set("core") {
+     "//bro/browser/adblock",
+     "//bro/browser/focus",
+     "//bro/browser/privacy:link_cleaner",
++    "//bro/browser/profiles",
+     "//bro/browser/ui:pip_hook",
+     "//bro/browser/ui:space_search_hook",
+     ":bad_message",
+diff --git a/chrome/browser/chrome_browser_main.cc b/chrome/browser/chrome_browser_main.cc
+index 41b28743dfe52..5fbfc18b7b250 100644
+--- a/chrome/browser/chrome_browser_main.cc
++++ b/chrome/browser/chrome_browser_main.cc
+@@ -4,6 +4,7 @@
+ 
+ #include "chrome/browser/chrome_browser_main.h"
+ 
++#include "bro/browser/profiles/space_profiles.h"
+ #include <memory>
+ #include <string>
+ #include <string_view>
+@@ -1960,6 +1961,9 @@ int ChromeBrowserMainParts::PreMainMessageLoopRunImpl() {
+   first_run::CreateSentinelIfNeeded();
+ #endif
+ 
++  // Bro: the Spaces' profiles, before the tabs they get back.
++  bro::profiles::LoadInUse(profile_info.profile);
++
+ #if BUILDFLAG(ENABLE_BACKGROUND_MODE)
+   // Autoload any profiles which are running background apps.
+   // TODO(rlp): Do this on a separate thread. See http://crbug.com/41474467.
+diff --git a/chrome/browser/extensions/BUILD.gn b/chrome/browser/extensions/BUILD.gn
+index 10168a24552b0..ad535d19b5972 100644
+--- a/chrome/browser/extensions/BUILD.gn
++++ b/chrome/browser/extensions/BUILD.gn
+@@ -493,6 +493,7 @@ source_set("extensions") {
+     "//chrome/browser/ui/toolbar",
+   ]
+   deps = [
++    "//bro/browser/profiles",
+     "//base",
+     "//chrome/app:command_ids",
+     "//chrome/app/theme:chrome_unscaled_resources",
+diff --git a/chrome/browser/extensions/api/tabs/tabs_api.cc b/chrome/browser/extensions/api/tabs/tabs_api.cc
+index aabe403010d1b..fad4c7f53923a 100644
+--- a/chrome/browser/extensions/api/tabs/tabs_api.cc
++++ b/chrome/browser/extensions/api/tabs/tabs_api.cc
+@@ -683,10 +683,17 @@ bool TabsQueryFunction::MatchesWindow(
+   // First, check if the profile matches.
+   Profile* candidate_profile = candidate_browser->GetProfile();
+   Profile* profile = Profile::FromBrowserContext(browser_context());
+-  if (!profile->IsSameOrParent(candidate_profile)) {
++  // Bro: or a window with tabs of the extension's profile.
++  WindowController* candidate_controller =
++      BrowserExtensionWindowController::From(candidate_browser);
++  const bool shows_profile =
++      candidate_controller &&
++      ExtensionTabUtil::WindowShowsProfile(*candidate_controller, *profile);
++  if (!shows_profile && !profile->IsSameOrParent(candidate_profile)) {
+     return false;
+   }
+-  if (!include_incognito_information() && profile != candidate_profile) {
++  if (!shows_profile && !include_incognito_information() &&
++      profile != candidate_profile) {
+     return false;
+   }
+ 
+@@ -744,6 +751,11 @@ bool TabsQueryFunction::MatchesTab(::tabs::TabInterface* candidate_tab,
+     return false;
+   }
+ 
++  if (!ExtensionTabUtil::IsTabOfProfile(
++          *web_contents, *Profile::FromBrowserContext(browser_context()))) {
++    return false;
++  }
++
+   if (!MatchesBool(query_info_.highlighted, candidate_tab->IsSelected())) {
+     return false;
+   }
+diff --git a/chrome/browser/extensions/api/tabs/tabs_event_router.cc b/chrome/browser/extensions/api/tabs/tabs_event_router.cc
+index f575867fe3918..55753b31375b0 100644
+--- a/chrome/browser/extensions/api/tabs/tabs_event_router.cc
++++ b/chrome/browser/extensions/api/tabs/tabs_event_router.cc
+@@ -4,6 +4,7 @@
+ 
+ #include "chrome/browser/extensions/api/tabs/tabs_event_router.h"
+ 
++#include "bro/browser/profiles/space_profiles.h"
+ #include <algorithm>
+ #include <memory>
+ #include <set>
+@@ -234,8 +235,21 @@ TabsEventRouter::~TabsEventRouter() {
+   performance_manager::PageLiveStateDecorator::RemoveAllPageObserver(this);
+ }
+ 
++bool TabsEventRouter::SharesWindow(BrowserWindowInterface& browser) {
++  // The common profile's windows hold the Spaces' profiles' tabs, not the
++  // other way round.
++  return bro::profiles::IsSpaceProfile(profile_) &&
++         bro::profiles::WindowProfileOf(profile_) == browser.GetProfile();
++}
++
++bool TabsEventRouter::IsOurs(content::WebContents& contents) {
++  return ExtensionTabUtil::IsTabOfProfile(contents, *profile_);
++}
++
+ bool TabsEventRouter::ShouldTrackBrowser(BrowserWindowInterface& browser) {
+-  return profile_->IsSameOrParent(browser.GetProfile()) &&
++  // Bro: and the windows that may show tabs of this profile (IsOurs()).
++  return (profile_->IsSameOrParent(browser.GetProfile()) ||
++          SharesWindow(browser)) &&
+          ExtensionTabUtil::BrowserSupportsTabs(&browser);
+ }
+ 
+@@ -432,6 +446,9 @@ void TabsEventRouter::OnTabAdded(TabListInterface& tab_list,
+   // Adding a tab shifts the tabs after it by one; the tabs before it keep
+   // their indices.
+   UpdateTabIndices(tab_list, index + 1);
++  if (!IsOurs(*contents)) {
++    return;
++  }
+ 
+   // Check if we've ever seen this tab.
+   TabEntry* tab_entry = GetTabEntry(*contents);
+@@ -482,6 +499,9 @@ void TabsEventRouter::OnActiveTabChanged(TabListInterface& tab_list,
+                                          tabs::TabInterface* tab) {
+   content::WebContents* tab_contents = tab->GetContents();
+   CHECK(tab_contents);
++  if (!IsOurs(*tab_contents)) {
++    return;
++  }
+ 
+   auto args = base::MakeRefCounted<EventArgs>();
+   int tab_id = ExtensionTabUtil::GetTabId(tab_contents);
+@@ -525,6 +545,9 @@ void TabsEventRouter::OnTabRemoved(TabListInterface& tab_list,
+   const TabEntry* removed_entry = GetTabEntry(*web_contents);
+   UpdateTabIndices(tab_list,
+                    removed_entry ? removed_entry->last_known_index() : 0);
++  if (!IsOurs(*web_contents)) {
++    return;
++  }
+ 
+   if (TabRemoveReasonUtils::WillDeleteTab(removed_reason)) {
+     DispatchTabRemovedEvent(*web_contents, tab_list.IsClosingAllTabs());
+@@ -551,6 +574,9 @@ void TabsEventRouter::OnTabMoved(TabListInterface& tab_list,
+   // Moving a tab shifts every tab between its old and new positions; the
+   // tabs before both keep their indices.
+   UpdateTabIndices(tab_list, std::min(from_index, to_index));
++  if (!IsOurs(*web_contents)) {
++    return;
++  }
+ 
+   auto args = base::MakeRefCounted<EventArgs>();
+   args->data.Append(ExtensionTabUtil::GetTabId(web_contents));
+@@ -585,6 +611,9 @@ void TabsEventRouter::OnHighlightedTabsChanged(
+   for (tabs::TabInterface* tab : highlighted_tabs) {
+     content::WebContents* web_contents = tab->GetContents();
+     CHECK(web_contents);
++    if (!IsOurs(*web_contents)) {
++      continue;
++    }
+ 
+     // All the tabs should be in the same window, so just grab the window ID and
+     // browser context from the first.
+@@ -597,7 +626,9 @@ void TabsEventRouter::OnHighlightedTabsChanged(
+     int tab_id = ExtensionTabUtil::GetTabId(web_contents);
+     highlight_info.tab_ids.push_back(tab_id);
+   }
+-  CHECK(profile);
++  if (!profile) {
++    return;  // Bro: tabs of another profile only.
++  }
+ 
+   auto args = base::MakeRefCounted<EventArgs>(
+       api::tabs::OnHighlighted::Create(highlight_info));
+@@ -615,6 +646,23 @@ void TabsEventRouter::OnWebContentsReplaced(
+     tabs::TabInterface* tab,
+     content::WebContents* old_contents,
+     content::WebContents* new_contents) {
++  // Bro: a tab that changes Space may change profile: it leaves the
++  // extensions of one and comes to the other's.
++  const bool was_ours = IsOurs(*old_contents);
++  const bool is_ours = IsOurs(*new_contents);
++  if (was_ours != is_ours) {
++    if (was_ours) {
++      if (GetTabEntry(*old_contents)) {
++        DispatchTabRemovedEvent(*old_contents, /*is_window_closing=*/false);
++      }
++    } else {
++      OnTabAdded(tab_list, tab, tab_list.GetIndexOfTab(tab->GetHandle()));
++    }
++    return;
++  }
++  if (!is_ours) {
++    return;
++  }
+   // Notify listeners that the next tabs closing or being added are due to
+   // WebContents being swapped.
+   const int new_tab_id = ExtensionTabUtil::GetTabId(new_contents);
+diff --git a/chrome/browser/extensions/api/tabs/tabs_event_router.h b/chrome/browser/extensions/api/tabs/tabs_event_router.h
+index d403f7ffd69f4..6edf4e1183f79 100644
+--- a/chrome/browser/extensions/api/tabs/tabs_event_router.h
++++ b/chrome/browser/extensions/api/tabs/tabs_event_router.h
+@@ -147,6 +147,11 @@ class TabsEventRouter : public favicon::FaviconDriverObserver,
+ 
+   // Returns true if the event router should track the given `browser`.
+   bool ShouldTrackBrowser(BrowserWindowInterface& browser);
++  // Bro: whether `browser`, of the common profile, may show tabs of this
++  // Space's profile; and whether `contents` is a tab for this profile's
++  // extensions.
++  bool SharesWindow(BrowserWindowInterface& browser);
++  bool IsOurs(content::WebContents& contents);
+ 
+   // Starts tracking the given `tab_list`.
+   void TrackTabList(TabListInterface& tab_list);
+diff --git a/chrome/browser/extensions/api/tabs/windows_event_router.cc b/chrome/browser/extensions/api/tabs/windows_event_router.cc
+index 719c121e98db6..20c6e254e140e 100644
+--- a/chrome/browser/extensions/api/tabs/windows_event_router.cc
++++ b/chrome/browser/extensions/api/tabs/windows_event_router.cc
+@@ -4,6 +4,7 @@
+ 
+ #include "chrome/browser/extensions/api/tabs/windows_event_router.h"
+ 
++#include "bro/browser/profiles/space_profiles.h"
+ #include <optional>
+ #include <utility>
+ 
+@@ -118,6 +119,10 @@ bool WillDispatchWindowFocusedEvent(
+   if (window_controller) {
+     window_id = window_controller->GetWindowId();
+     new_active_context = window_controller->profile();
++    // Bro: the common windows show the Spaces' profiles too.
++    if (bro::profiles::CanShareWindow(new_active_context, browser_context)) {
++      new_active_context = Profile::FromBrowserContext(browser_context);
++    }
+   }
+ 
+   if (dispatch_separate_event_out) {
+@@ -194,12 +199,18 @@ WindowsEventRouter::~WindowsEventRouter() {
+ #endif
+ }
+ 
++bool WindowsEventRouter::SeesWindow(const WindowController& window) const {
++  return profile_->IsSameOrParent(window.profile()) ||
++         (bro::profiles::IsSpaceProfile(profile_) &&
++          bro::profiles::WindowProfileOf(profile_) == window.profile());
++}
++
+ void WindowsEventRouter::OnWindowControllerAdded(
+     WindowController* window_controller) {
+   if (!HasEventListener(windows::OnCreated::kEventName)) {
+     return;
+   }
+-  if (!profile_->IsSameOrParent(window_controller->profile())) {
++  if (!SeesWindow(*window_controller)) {
+     return;
+   }
+   // Ignore any windows without an associated browser (e.g., AppWindows).
+@@ -223,7 +234,7 @@ void WindowsEventRouter::OnWindowControllerRemoved(
+   if (!HasEventListener(windows::OnRemoved::kEventName)) {
+     return;
+   }
+-  if (!profile_->IsSameOrParent(window_controller->profile())) {
++  if (!SeesWindow(*window_controller)) {
+     return;
+   }
+   // Ignore any windows without an associated browser (e.g., AppWindows).
+@@ -243,7 +254,7 @@ void WindowsEventRouter::OnWindowBoundsChanged(
+   if (!HasEventListener(windows::OnBoundsChanged::kEventName)) {
+     return;
+   }
+-  if (!profile_->IsSameOrParent(window_controller->profile())) {
++  if (!SeesWindow(*window_controller)) {
+     return;
+   }
+   // Ignore any windows without an associated browser (e.g., AppWindows).
+@@ -287,8 +298,7 @@ void WindowsEventRouter::OnNoKeyWindow() {
+ void WindowsEventRouter::OnActiveWindowChanged(
+     WindowController* window_controller) {
+   int window_id = extension_misc::kUnknownWindowId;
+-  if (window_controller &&
+-      profile_->IsSameOrParent(window_controller->profile())) {
++  if (window_controller && SeesWindow(*window_controller)) {
+     window_id = window_controller->GetWindowId();
+   }
+ 
+@@ -316,7 +326,9 @@ void WindowsEventRouter::DispatchEvent(events::HistogramValue histogram_value,
+                                        scoped_refptr<const EventArgs> args) {
+   auto event =
+       std::make_unique<Event>(histogram_value, event_name, std::move(args),
+-                              window_controller->profile());
++                              bro::profiles::IsSpaceProfile(profile_)
++                                  ? profile_.get()
++                                  : window_controller->profile());
+   event->will_dispatch_callback =
+       base::BindRepeating(&WillDispatchWindowEvent, window_controller);
+   EventRouter::Get(profile_)->BroadcastEvent(std::move(event));
+diff --git a/chrome/browser/extensions/api/tabs/windows_event_router.h b/chrome/browser/extensions/api/tabs/windows_event_router.h
+index cdda15719fb10..902c66edffe86 100644
+--- a/chrome/browser/extensions/api/tabs/windows_event_router.h
++++ b/chrome/browser/extensions/api/tabs/windows_event_router.h
+@@ -80,6 +80,8 @@ class WindowsEventRouter :
+                      WindowController* window_controller,
+                      scoped_refptr<const EventArgs> args);
+   bool HasEventListener(const std::string& event_name);
++  // Bro: the profile's windows, and for a Space's profile the common ones.
++  bool SeesWindow(const WindowController& window) const;
+ 
+   // The main profile that owns this event router.
+   raw_ptr<Profile, DanglingUntriaged> profile_;
+diff --git a/chrome/browser/extensions/api/tabs/windows_util.cc b/chrome/browser/extensions/api/tabs/windows_util.cc
+index 7b4859c83690a..a7bc1140fff19 100644
+--- a/chrome/browser/extensions/api/tabs/windows_util.cc
++++ b/chrome/browser/extensions/api/tabs/windows_util.cc
+@@ -88,7 +88,10 @@ bool CanOperateOnWindow(const ExtensionFunction* function,
+     return false;
+   }
+ 
+-  if (function->browser_context() == controller->profile()) {
++  if (function->browser_context() == controller->profile() ||
++      extensions::ExtensionTabUtil::WindowShowsProfile(
++          *controller,
++          *Profile::FromBrowserContext(function->browser_context()))) {
+     return true;
+   }
+ 
+diff --git a/chrome/browser/extensions/browser_extension_window_controller.cc b/chrome/browser/extensions/browser_extension_window_controller.cc
+index 8fe2c2d477d85..3150cc4605db8 100644
+--- a/chrome/browser/extensions/browser_extension_window_controller.cc
++++ b/chrome/browser/extensions/browser_extension_window_controller.cc
+@@ -4,6 +4,8 @@
+ 
+ #include "chrome/browser/extensions/browser_extension_window_controller.h"
+ 
++#include "bro/browser/profiles/space_profiles.h"
++#include "extensions/browser/extension_registry.h"
+ #include <optional>
+ #include <string>
+ 
+@@ -289,6 +291,18 @@ base::ListValue BrowserExtensionWindowController::CreateTabList(
+     CHECK(web_contents);
+ #endif
+ 
++    // Bro: the tabs of the extension's profile only (each profile has its own
++    // Extension objects).
++    if (extension && bro::profiles::CanShareWindow(
++                         profile(), web_contents->GetBrowserContext())) {
++      const Extension* installed =
++          ExtensionRegistry::Get(web_contents->GetBrowserContext())
++              ->GetInstalledExtension(extension->id());
++      if (installed != extension) {
++        continue;
++      }
++    }
++
+     const ExtensionTabUtil::ScrubTabBehavior scrub_tab_behavior =
+         ExtensionTabUtil::GetScrubTabBehavior(extension, context, web_contents);
+     tab_list.Append(
+diff --git a/chrome/browser/extensions/browser_window_util.cc b/chrome/browser/extensions/browser_window_util.cc
+index c6f2c6e6fe6ce..87429f607863e 100644
+--- a/chrome/browser/extensions/browser_window_util.cc
++++ b/chrome/browser/extensions/browser_window_util.cc
+@@ -4,6 +4,8 @@
+ 
+ #include "chrome/browser/extensions/browser_window_util.h"
+ 
++#include "chrome/browser/extensions/extension_tab_util.h"
++#include "chrome/browser/extensions/browser_extension_window_controller.h"
+ #include "chrome/browser/profiles/profile.h"
+ #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+ #include "chrome/browser/ui/browser_window/public/browser_window_interface_iterator.h"
+@@ -25,7 +27,12 @@ bool BrowserMatchesHelper(BrowserWindowInterface& browser,
+                           bool include_incognito_or_parent,
+                           bool restrict_to_normal_browsers,
+                           bool restrict_to_current_workspace) {
+-  if (browser.GetProfile() != &profile) {
++  // Bro: a Space's profile has its tabs in the common windows.
++  WindowController* controller =
++      BrowserExtensionWindowController::From(&browser);
++  if (browser.GetProfile() != &profile &&
++      !(controller &&
++        ExtensionTabUtil::WindowShowsProfile(*controller, profile))) {
+     if (!include_incognito_or_parent ||
+         !profile.IsSameOrParent(browser.GetProfile())) {
+       return false;
+diff --git a/chrome/browser/extensions/chrome_extension_function_details.cc b/chrome/browser/extensions/chrome_extension_function_details.cc
+index 1e1d95cf28223..98376c1557b9c 100644
+--- a/chrome/browser/extensions/chrome_extension_function_details.cc
++++ b/chrome/browser/extensions/chrome_extension_function_details.cc
+@@ -4,6 +4,8 @@
+ 
+ #include "chrome/browser/extensions/chrome_extension_function_details.h"
+ 
++#include "bro/browser/profiles/space_profiles.h"
++#include "chrome/browser/extensions/extension_tab_util.h"
+ #include "chrome/browser/extensions/browser_extension_window_controller.h"
+ #include "chrome/browser/extensions/window_controller.h"
+ #include "chrome/browser/extensions/window_controller_list.h"
+@@ -61,7 +63,11 @@ WindowController* ChromeExtensionFunctionDetails::GetCurrentWindowController()
+   WindowController* window_controller = nullptr;
+   ForEachCurrentBrowserWindowInterfaceOrderedByActivation(
+       [&](BrowserWindowInterface* browser) {
++        WindowController* controller =
++            BrowserExtensionWindowController::From(browser);
+         if (browser->GetProfile() == profile ||
++            (controller &&
++             ExtensionTabUtil::WindowShowsProfile(*controller, *profile)) ||
+             (function_->include_incognito_information() &&
+              browser->GetProfile()->GetOriginalProfile() == profile)) {
+           window_controller = BrowserExtensionWindowController::From(browser);
+@@ -124,7 +130,8 @@ gfx::NativeWindow ChromeExtensionFunctionDetails::GetNativeWindowForUI() {
+   BrowserWindowInterface* browser = nullptr;
+   Profile* profile = Profile::FromBrowserContext(function_->browser_context());
+   for (auto* candidate : all_browsers) {
+-    if (candidate->GetProfile() == profile) {
++    if (candidate->GetProfile() == profile ||
++        bro::profiles::CanShareWindow(candidate->GetProfile(), profile)) {
+       browser = candidate;
+       break;
+     }
+diff --git a/chrome/browser/extensions/extension_tab_util.cc b/chrome/browser/extensions/extension_tab_util.cc
+index 91501be296e23..f389192f639c6 100644
+--- a/chrome/browser/extensions/extension_tab_util.cc
++++ b/chrome/browser/extensions/extension_tab_util.cc
+@@ -4,6 +4,7 @@
+ 
+ #include "chrome/browser/extensions/extension_tab_util.h"
+ 
++#include "bro/browser/profiles/space_profiles.h"
+ #include <stddef.h>
+ 
+ #include <algorithm>
+@@ -325,7 +326,8 @@ WindowController* ExtensionTabUtil::GetControllerInProfileWithId(
+        *WindowControllerList::GetInstance()) {
+     const Profile* controller_profile = window_controller->profile();
+     if ((controller_profile == profile ||
+-         controller_profile == incognito_profile) &&
++         controller_profile == incognito_profile ||
++         WindowShowsProfile(*window_controller, *profile)) &&
+         window_controller->GetWindowId() == window_id) {
+       return window_controller;
+     }
+@@ -614,6 +616,32 @@ bool ExtensionTabUtil::GetTabStripModel(const WebContents* web_contents,
+ }
+ #endif  // BUILDFLAG(ENABLE_EXTENSIONS)
+ 
++// static
++bool ExtensionTabUtil::IsTabOfProfile(content::WebContents& contents,
++                                      const Profile& profile) {
++  const content::BrowserContext* context = contents.GetBrowserContext();
++  return context == &profile ||
++         !bro::profiles::CanShareWindow(&profile, context);
++}
++
++// static
++bool ExtensionTabUtil::WindowShowsProfile(const WindowController& window,
++                                          const Profile& profile) {
++  if (window.profile() == &profile) {
++    return true;
++  }
++  if (!bro::profiles::CanShareWindow(window.profile(), &profile)) {
++    return false;
++  }
++  for (int i = 0; i < window.GetTabCount(); ++i) {
++    content::WebContents* contents = window.GetWebContentsAt(i);
++    if (contents && contents->GetBrowserContext() == &profile) {
++      return true;
++    }
++  }
++  return false;
++}
++
+ // static
+ bool ExtensionTabUtil::GetTabById(int tab_id,
+                                   content::BrowserContext* browser_context,
+@@ -649,15 +677,17 @@ bool ExtensionTabUtil::GetTabById(int tab_id,
+   for (WindowController* window : *WindowControllerList::GetInstance()) {
+     bool is_alive = !window->GetBrowserWindowInterface() ||
+                     !window->GetBrowserWindowInterface()->IsDeleteScheduled();
+-    bool profile_matches =
+-        window->profile() == profile || window->profile() == incognito_profile;
++    bool profile_matches = window->profile() == profile ||
++                           window->profile() == incognito_profile ||
++                           WindowShowsProfile(*window, *profile);
+     if (!is_alive || !profile_matches) {
+       continue;
+     }
+     for (int i = 0; i < window->GetTabCount(); ++i) {
+       WebContents* target_contents = window->GetWebContentsAt(i);
+       if (sessions::SessionTabHelper::IdForTab(target_contents).id() ==
+-          tab_id) {
++              tab_id &&
++          IsTabOfProfile(*target_contents, *profile)) {
+         if (out_window) {
+           *out_window = window;
+         }
+@@ -1030,15 +1060,18 @@ ExtensionTabUtil::GetAllActiveWebContentsForContext(
+   ForEachCurrentBrowserWindowInterfaceOrderedByActivation(
+       [profile, incognito_profile,
+        &active_contents](BrowserWindowInterface* browser) {
+-        const Profile* browser_profile = browser->GetProfile();
++        Profile* browser_profile = browser->GetProfile();
+         if (browser_profile == profile ||
+-            browser_profile == incognito_profile) {
++            browser_profile == incognito_profile ||
++            bro::profiles::CanShareWindow(browser_profile, profile)) {
+           TabListInterface* tab_list = TabListInterface::From(browser);
+           if (tab_list) {
+             content::WebContents* tab_contents =
+                 tab_list->GetActiveTab()->GetContents();
+             CHECK(tab_contents);
+-            active_contents.push_back(tab_contents);
++            if (IsTabOfProfile(*tab_contents, *profile)) {
++              active_contents.push_back(tab_contents);
++            }
+           }
+         }
+         return true;
+diff --git a/chrome/browser/extensions/extension_tab_util.h b/chrome/browser/extensions/extension_tab_util.h
+index e521e103384d7..c5a064e29b47e 100644
+--- a/chrome/browser/extensions/extension_tab_util.h
++++ b/chrome/browser/extensions/extension_tab_util.h
+@@ -171,6 +171,14 @@ class ExtensionTabUtil {
+                                int* tab_index);
+ #endif  // BUILDFLAG(ENABLE_EXTENSIONS)
+ 
++  // Bro: a window may show tabs of several profiles (its Spaces'): whether
++  // `contents` is one for the extensions of `profile`, and whether `window`
++  // is of `profile` or shows such a tab.
++  static bool IsTabOfProfile(content::WebContents& contents,
++                             const Profile& profile);
++  static bool WindowShowsProfile(const WindowController& window,
++                                 const Profile& profile);
++
+   // Any out parameter (`window`, `contents`, & `tab_index`) may be null.
+   //
+   // The output `*window` value may be null if the tab is a prerender tab that
+diff --git a/chrome/browser/extensions/extension_view_host_factory.cc b/chrome/browser/extensions/extension_view_host_factory.cc
+index 378e992577050..bedbef3a83c00 100644
+--- a/chrome/browser/extensions/extension_view_host_factory.cc
++++ b/chrome/browser/extensions/extension_view_host_factory.cc
+@@ -4,6 +4,7 @@
+ 
+ #include "chrome/browser/extensions/extension_view_host_factory.h"
+ 
++#include "bro/browser/profiles/space_profiles.h"
+ #include <string>
+ 
+ #include "base/debug/dump_without_crashing.h"
+@@ -269,7 +270,9 @@ std::unique_ptr<ExtensionViewHost> ExtensionViewHostFactory::CreatePopupHost(
+   auto delegate = std::make_unique<ExtensionViewHostDelegateAndroid>();
+ #endif
+ 
+-  return CreateExtensionViewHost(extension, url, browser->GetProfile(),
++  // Bro: of the shown Space's profile.
++  return CreateExtensionViewHost(extension, url,
++                                 bro::profiles::ExtensionsProfile(browser),
+                                  mojom::ViewType::kExtensionPopup,
+                                  std::move(delegate));
+ }
+@@ -285,8 +288,9 @@ ExtensionViewHostFactory::CreateSidePanelHost(
+         base::NotFatalUntil::M161);
+ 
+   Profile* profile =
+-      browser ? browser->GetProfile()
+-              : tab_interface->GetBrowserWindowInterface()->GetProfile();
++      browser ? bro::profiles::ExtensionsProfile(browser)
++              : Profile::FromBrowserContext(
++                    tab_interface->GetContents()->GetBrowserContext());
+ 
+ #if !BUILDFLAG(IS_ANDROID)
+   std::unique_ptr<ExtensionViewHost::Delegate> delegate =
+diff --git a/chrome/browser/extensions/open_tab_helper.cc b/chrome/browser/extensions/open_tab_helper.cc
+index e2732c3ad258b..5c01b0142eee6 100644
+--- a/chrome/browser/extensions/open_tab_helper.cc
++++ b/chrome/browser/extensions/open_tab_helper.cc
+@@ -4,6 +4,7 @@
+ 
+ #include "chrome/browser/extensions/open_tab_helper.h"
+ 
++#include "bro/browser/profiles/space_profiles.h"
+ #include "base/memory/weak_ptr.h"
+ #include "base/strings/string_number_conversions.h"
+ #include "base/time/time.h"
+@@ -196,6 +197,12 @@ base::expected<content::WebContents*, std::string> OpenTabHelper::OpenTab(
+ 
+   NavigateParams navigate_params(&browser, validated_url,
+                                  ui::PAGE_TRANSITION_LINK);
++  // Bro: of the extension's profile, whatever the Space shown.
++  if (Profile* profile =
++          Profile::FromBrowserContext(function.browser_context());
++      bro::profiles::CanShareWindow(browser.GetProfile(), profile)) {
++    navigate_params.tab_profile = profile;
++  }
+   navigate_params.disposition =
+       active ? ui::mojom::WindowOpenDisposition::kNewForegroundTab
+              : ui::mojom::WindowOpenDisposition::kNewBackgroundTab;
+diff --git a/chrome/browser/sessions/BUILD.gn b/chrome/browser/sessions/BUILD.gn
+index efe0a6a87a25d..dd8af53476fbc 100644
+--- a/chrome/browser/sessions/BUILD.gn
++++ b/chrome/browser/sessions/BUILD.gn
+@@ -83,6 +83,7 @@ source_set("impl") {
+   ]
+ 
+   deps = [
++    "//bro/browser/profiles",
+     "//bro/browser/spaces:registry",
+     "//chrome/browser:buildflags",
+     "//chrome/browser/glic",
+diff --git a/chrome/browser/sessions/session_restore.cc b/chrome/browser/sessions/session_restore.cc
+index 64eb109b6ca94..a5a9d080c3b60 100644
+--- a/chrome/browser/sessions/session_restore.cc
++++ b/chrome/browser/sessions/session_restore.cc
+@@ -4,6 +4,7 @@
+ 
+ #include "chrome/browser/sessions/session_restore.h"
+ 
++#include "bro/browser/profiles/space_profiles.h"
+ #include "bro/browser/spaces/tab_space_registry.h"
+ 
+ #include <stddef.h>
+@@ -1184,8 +1185,10 @@ class SessionRestoreImpl : public BrowserCollectionObserver {
+     scoped_refptr<content::SessionStorageNamespaceHandle>
+         session_storage_namespace;
+     if (!tab.session_storage_persistent_id.empty()) {
++      // Bro: that of its Space's profile.
+       session_storage_namespace =
+-          profile_->GetDefaultStoragePartition()
++          bro::profiles::ForRestoredTab(profile_, tab.extra_data)
++              ->GetDefaultStoragePartition()
+               ->GetDOMStorageContext()
+               ->RecreateSessionStorage(tab.session_storage_persistent_id);
+     }
+diff --git a/chrome/browser/sessions/session_tab_helper_factory.cc b/chrome/browser/sessions/session_tab_helper_factory.cc
+index e634ae6fb0f06..86d4c53a355a8 100644
+--- a/chrome/browser/sessions/session_tab_helper_factory.cc
++++ b/chrome/browser/sessions/session_tab_helper_factory.cc
+@@ -8,6 +8,7 @@
+ #include "chrome/common/buildflags.h"
+ #include "extensions/buildflags/buildflags.h"
+ 
++#include "bro/browser/profiles/space_profiles.h"
+ #if BUILDFLAG(ENABLE_SESSION_SERVICE)
+ #include "chrome/browser/profiles/profile.h"
+ #include "chrome/browser/sessions/app_session_service_factory.h"
+@@ -26,14 +27,15 @@ namespace {
+ #if BUILDFLAG(ENABLE_SESSION_SERVICE)
+ sessions::SessionTabHelperDelegate* GetSessionTabHelperDelegate(
+     content::WebContents* web_contents) {
++  // Bro: a tab is saved with its window, whatever its Space's profile.
++  Profile* profile = bro::profiles::WindowProfileOf(
++      Profile::FromBrowserContext(web_contents->GetBrowserContext()));
+   // With AppSessionService, we now need to know if the WebContents
+   // belongs to an AppSessionService or SessionService.
+   if (IsRelevantToAppSessionService(web_contents)) {
+-    return AppSessionServiceFactory::GetForProfile(
+-        Profile::FromBrowserContext(web_contents->GetBrowserContext()));
++    return AppSessionServiceFactory::GetForProfile(profile);
+   }
+-  return SessionServiceFactory::GetForProfile(
+-      Profile::FromBrowserContext(web_contents->GetBrowserContext()));
++  return SessionServiceFactory::GetForProfile(profile);
+ }
+ #endif
+ 
+diff --git a/chrome/browser/ui/BUILD.gn b/chrome/browser/ui/BUILD.gn
+index cc294f0c91c03..e02faaa811739 100644
+--- a/chrome/browser/ui/BUILD.gn
++++ b/chrome/browser/ui/BUILD.gn
+@@ -487,7 +487,7 @@ if (!is_android) {
+     sources = [ "browser_tabrestore.cc" ]
+     public_deps = [ ":browser_tabrestore" ]
+     deps = [
+-      "//bro/browser/spaces:partitions",
++      "//bro/browser/profiles",
+       "//bro/browser/spaces:registry",
+       ":browser_window_header",
+       ":tab_ui_helper",
+diff --git a/chrome/browser/ui/browser_tabrestore.cc b/chrome/browser/ui/browser_tabrestore.cc
+index cd1cf25744f4b..ea5d86c77fea2 100644
+--- a/chrome/browser/ui/browser_tabrestore.cc
++++ b/chrome/browser/ui/browser_tabrestore.cc
+@@ -4,7 +4,7 @@
+ 
+ #include "chrome/browser/ui/browser_tabrestore.h"
+ 
+-#include "bro/browser/spaces/space_partitions.h"
++#include "bro/browser/profiles/space_profiles.h"
+ #include "bro/browser/spaces/tab_space_registry.h"
+ 
+ #include <map>
+@@ -71,17 +71,19 @@ std::unique_ptr<WebContents> CreateRestoredTab(
+   // SessionStorageNamespaceHandle objects. Also remove the
+   // session_storage_namespace_handle.h include since we only need that to
+   // assign into the map.
++  // Bro: back in its Space's profile.
++  Profile* profile =
++      bro::profiles::ForRestoredTab(browser->GetProfile(), extra_data);
++  // Closed before its Space changed profile: that storage stays in the old
++  // one.
++  if (session_storage_namespace &&
++      !session_storage_namespace->IsFromBrowserContext(profile)) {
++    session_storage_namespace = nullptr;
++  }
+   content::SessionStorageNamespaceHandleMap session_storage_namespace_map =
+       content::CreateMapWithDefaultSessionStorageNamespace(
+-          browser->GetProfile(), session_storage_namespace);
+-  WebContents::CreateParams create_params(browser->GetProfile());
+-  // Bro: back in its Space's storage partition (separate Spaces).
+-  if (selected_navigation >= 0 &&
+-      static_cast<size_t>(selected_navigation) < navigations.size()) {
+-    create_params.site_instance = bro::spaces::SiteInstanceForRestoredTab(
+-        browser->GetProfile(), browser->GetProfile()->GetPrefs(), extra_data,
+-        navigations[selected_navigation].virtual_url());
+-  }
++          profile, session_storage_namespace);
++  WebContents::CreateParams create_params(profile);
+   create_params.initially_hidden = initially_hidden;
+   create_params.desired_renderer_state =
+       WebContents::CreateParams::kNoRendererProcess;
+@@ -90,7 +92,7 @@ std::unique_ptr<WebContents> CreateRestoredTab(
+   std::unique_ptr<WebContents> web_contents =
+       WebContents::CreateWithSessionStorage(create_params,
+                                             session_storage_namespace_map);
+-  apps::SetAppIdForWebContents(browser->GetProfile(), web_contents.get(),
++  apps::SetAppIdForWebContents(profile, web_contents.get(),
+                                extension_app_id);
+ 
+   glic::RestoreGlicStateFromExtraData(web_contents.get(), extra_data);
+@@ -103,7 +105,7 @@ std::unique_ptr<WebContents> CreateRestoredTab(
+ 
+   std::vector<std::unique_ptr<NavigationEntry>> entries =
+       ContentSerializedNavigationBuilder::ToNavigationEntries(
+-          navigations, browser->GetProfile());
++          navigations, profile);
+ 
+   blink::UserAgentOverride ua_override;
+   ua_override.ua_string_override = user_agent_override.ua_string_override;
+diff --git a/chrome/browser/ui/browser_window/internal/BUILD.gn b/chrome/browser/ui/browser_window/internal/BUILD.gn
+index 4801306a04c54..15bfdd3d28257 100644
+--- a/chrome/browser/ui/browser_window/internal/BUILD.gn
++++ b/chrome/browser/ui/browser_window/internal/BUILD.gn
+@@ -14,6 +14,7 @@ source_set("internal") {
+   ]
+   deps = [
+     "//base",
++    "//bro/browser/profiles",
+     "//chrome/browser:browser_process",
+     "//chrome/browser:global_features",
+     "//chrome/browser/profiles:profile",
+diff --git a/chrome/browser/ui/browser_window/internal/browser_window_features.cc b/chrome/browser/ui/browser_window/internal/browser_window_features.cc
+index e17f060cb05d7..3a8f0173f416b 100644
+--- a/chrome/browser/ui/browser_window/internal/browser_window_features.cc
++++ b/chrome/browser/ui/browser_window/internal/browser_window_features.cc
+@@ -4,6 +4,7 @@
+ 
+ #include "chrome/browser/ui/browser_window/public/browser_window_features.h"
+ 
++#include "bro/browser/profiles/space_profiles.h"
+ #include <memory>
+ 
+ #include "base/check_is_test.h"
+@@ -1159,6 +1160,26 @@ void BrowserWindowFeatures::InitPostBrowserViewConstruction(
+       browser_view);
+ }
+ 
++void BrowserWindowFeatures::SetExtensionsProfile(BrowserView* browser_view,
++                                                 Profile* profile) {
++  BrowserWindowInterface* browser = browser_view->browser();
++  extension_side_panel_manager_.reset();
++  extension_keybinding_registry_.reset();
++  bro::profiles::SetExtensionsProfile(browser, profile);
++  browser_view->toolbar()->ResetExtensions();
++  if (views::FocusManager* focus_manager = browser_view->GetFocusManager()) {
++    extension_keybinding_registry_ =
++        std::make_unique<ExtensionKeybindingRegistryViews>(
++            browser, extensions::ExtensionKeybindingRegistry::ALL_EXTENSIONS,
++            focus_manager);
++    extension_keybinding_registry_->OnHostActivationChanged(
++        browser->IsActive());
++  }
++  extension_side_panel_manager_ =
++      std::make_unique<extensions::ExtensionSidePanelManager>(
++          browser_view->browser(), side_panel_registry_.get());
++}
++
+ void BrowserWindowFeatures::TearDownPreBrowserWindowDestruction() {
+   // Tear down in reverse order of construction: embedder first, then
+   // InitPostWindowConstruction, then Init. Within each section, members are
+diff --git a/chrome/browser/ui/browser_window/internal/create_browser_window_non_android.cc b/chrome/browser/ui/browser_window/internal/create_browser_window_non_android.cc
+index f10f9855db6db..2abbf8d87e143 100644
+--- a/chrome/browser/ui/browser_window/internal/create_browser_window_non_android.cc
++++ b/chrome/browser/ui/browser_window/internal/create_browser_window_non_android.cc
+@@ -14,6 +14,7 @@
+ #include "chrome/browser/ui/browser.h"
+ #include "chrome/browser/ui/browser_window/public/create_browser_window.h"
+ 
++#include "bro/browser/profiles/space_profiles.h"
+ #if BUILDFLAG(IS_CHROMEOS)
+ #include "components/session_manager/core/session_manager.h"
+ #include "components/user_manager/user_manager.h"
+@@ -140,6 +141,11 @@ bool IsOnKioskSplashScreen() {
+ 
+ BrowserWindowInterface* CreateBrowserWindow(
+     BrowserWindowCreateParams create_params) {
++  // Bro: a Space's profile has no window of its own (but its pop-ups).
++  if (create_params.type == BrowserWindowInterface::TYPE_NORMAL) {
++    create_params.profile = raw_ref<Profile>(
++        *bro::profiles::WindowProfileOf(&*create_params.profile));
++  }
+   CHECK_EQ(BrowserWindowInterface::CreationStatus::kOk,
+            GetBrowserWindowCreationStatusForProfile(*create_params.profile));
+   CHECK(!create_params.is_pip() ||
+diff --git a/chrome/browser/ui/browser_window/internal/profile_browser_collection.cc b/chrome/browser/ui/browser_window/internal/profile_browser_collection.cc
+index 1859358eac925..6afbfe4dcb3a3 100644
+--- a/chrome/browser/ui/browser_window/internal/profile_browser_collection.cc
++++ b/chrome/browser/ui/browser_window/internal/profile_browser_collection.cc
+@@ -4,6 +4,7 @@
+ 
+ #include "chrome/browser/ui/browser_window/public/profile_browser_collection.h"
+ 
++#include "bro/browser/profiles/space_profiles.h"
+ #include "base/check_deref.h"
+ #include "build/build_config.h"
+ #include "chrome/browser/profiles/profile.h"
+@@ -55,6 +56,11 @@ BrowserWindowInterface* ProfileBrowserCollection::FindTabbedBrowser(
+   } else {
+     ForEach(find, Order::kActivation);
+   }
++  // Bro: the pages of a Space's profile are in the common profile's windows.
++  if (Profile* common = bro::profiles::WindowProfileOf(&*profile_);
++      !match && common != &*profile_) {
++    return GetForProfile(common)->FindTabbedBrowser(match_original_profiles);
++  }
+   return match;
+ }
+ 
+diff --git a/chrome/browser/ui/browser_window/public/browser_window_features.h b/chrome/browser/ui/browser_window/public/browser_window_features.h
+index 2cc7c9a27c459..f793698125a06 100644
+--- a/chrome/browser/ui/browser_window/public/browser_window_features.h
++++ b/chrome/browser/ui/browser_window/public/browser_window_features.h
+@@ -76,6 +76,7 @@ class DevtoolsUIController;
+ class EmbedderBrowserWindowFeatures;
+ class ExclusiveAccessManager;
+ class ExtensionInstalledWatcher;
++class Profile;
+ class ExtensionKeybindingRegistryViews;
+ class FindBarController;
+ class FindBarOwner;
+@@ -298,6 +299,10 @@ class BrowserWindowFeatures {
+   // Called exactly once to tear down state that depends on the window object.
+   void TearDownPreBrowserWindowDestruction();
+ 
++  // Bro: the window now shows the extensions of `profile`, its shown Space's
++  // (bro/browser/profiles): their buttons, shortcuts and side panels.
++  void SetExtensionsProfile(BrowserView* browser_view, Profile* profile);
++
+   static ui::UserDataFactoryWithOwner<BrowserWindowInterface>&
+   GetUserDataFactoryForTesting();
+ 
+diff --git a/chrome/browser/ui/extensions/BUILD.gn b/chrome/browser/ui/extensions/BUILD.gn
+index fad009bad88d7..21511a2cd79f9 100644
+--- a/chrome/browser/ui/extensions/BUILD.gn
++++ b/chrome/browser/ui/extensions/BUILD.gn
+@@ -185,6 +185,7 @@ source_set("impl") {
+     "upload_extension_to_account_dialog.cc",
+   ]
+   deps = [
++    "//bro/browser/profiles",
+     "//bro/browser/ui/vector_icons",
+     ":extension_post_install_dialog",
+     ":extensions",
+diff --git a/chrome/browser/ui/extensions/extension_action_view_model.cc b/chrome/browser/ui/extensions/extension_action_view_model.cc
+index 9a97f7e77510b..18479462cc0af 100644
+--- a/chrome/browser/ui/extensions/extension_action_view_model.cc
++++ b/chrome/browser/ui/extensions/extension_action_view_model.cc
+@@ -4,6 +4,7 @@
+ 
+ #include "chrome/browser/ui/extensions/extension_action_view_model.h"
+ 
++#include "bro/browser/profiles/space_profiles.h"
+ #include <memory>
+ #include <string>
+ #include <utility>
+@@ -219,7 +220,7 @@ std::unique_ptr<ExtensionActionViewModel> ExtensionActionViewModel::Create(
+     std::unique_ptr<ExtensionActionDelegate> delegate) {
+   CHECK(browser, base::NotFatalUntil::M162);
+ 
+-  Profile* profile = browser->GetProfile();
++  Profile* profile = bro::profiles::ExtensionsProfile(browser);
+   auto* registry = extensions::ExtensionRegistry::Get(profile);
+   scoped_refptr<const extensions::Extension> extension =
+       registry->enabled_extensions().GetByID(extension_id);
+@@ -244,7 +245,7 @@ ExtensionActionViewModel::ExtensionActionViewModel(
+     : extension_id_(extension->id()),
+       extension_(std::move(extension)),
+       browser_(browser),
+-      profile_(browser->GetProfile()),
++      profile_(bro::profiles::ExtensionsProfile(browser)),
+       extension_action_(extension_action),
+       delegate_(std::move(delegate)),
+       icon_factory_(extension_.get(), extension_action, this),
+@@ -492,7 +493,7 @@ void ExtensionActionViewModel::ExecuteUserAction(InvocationSource source) {
+   RecordInvocationSource(source);
+ 
+   extensions::ExtensionPrefs* prefs =
+-      extensions::ExtensionPrefs::Get(browser_->GetProfile());
++      extensions::ExtensionPrefs::Get(bro::profiles::ExtensionsProfile(browser_));
+   if (prefs) {
+     std::string time_str;
+     if (prefs->ReadPrefAsString(
+diff --git a/chrome/browser/ui/extensions/extension_side_panel_manager.cc b/chrome/browser/ui/extensions/extension_side_panel_manager.cc
+index afbeccef3e33b..434b84607b4d4 100644
+--- a/chrome/browser/ui/extensions/extension_side_panel_manager.cc
++++ b/chrome/browser/ui/extensions/extension_side_panel_manager.cc
+@@ -4,6 +4,7 @@
+ 
+ #include "chrome/browser/ui/extensions/extension_side_panel_manager.h"
+ 
++#include "bro/browser/profiles/space_profiles.h"
+ #include <memory>
+ 
+ #include "chrome/browser/profiles/profile.h"
+@@ -24,7 +25,7 @@ DEFINE_USER_DATA(ExtensionSidePanelManager);
+ ExtensionSidePanelManager::ExtensionSidePanelManager(
+     BrowserWindowInterface* browser,
+     SidePanelRegistry* registry)
+-    : profile_(browser->GetProfile()),
++    : profile_(bro::profiles::ExtensionsProfile(browser)),
+       browser_(browser),
+       tab_interface_(nullptr),
+       registry_(registry),
+diff --git a/chrome/browser/ui/extensions/extensions_menu_view_model.cc b/chrome/browser/ui/extensions/extensions_menu_view_model.cc
+index b1fa79dc01816..a4777035ed3c4 100644
+--- a/chrome/browser/ui/extensions/extensions_menu_view_model.cc
++++ b/chrome/browser/ui/extensions/extensions_menu_view_model.cc
+@@ -4,6 +4,7 @@
+ 
+ #include "chrome/browser/ui/extensions/extensions_menu_view_model.h"
+ 
++#include "bro/browser/profiles/space_profiles.h"
+ #include <memory>
+ #include <string>
+ 
+@@ -464,10 +465,10 @@ ExtensionsMenuViewModel::ExtensionsMenuViewModel(
+     Delegate* delegate)
+     : browser_(browser),
+       delegate_(delegate),
+-      toolbar_model_(ToolbarActionsModel::Get(browser_->GetProfile())) {
++      toolbar_model_(ToolbarActionsModel::Get(bro::profiles::ExtensionsProfile(browser_))) {
+   content::WebContentsObserver::Observe(GetActiveWebContents());
+   permissions_manager_observation_.Observe(
+-      extensions::PermissionsManager::Get(browser_->GetProfile()));
++      extensions::PermissionsManager::Get(bro::profiles::ExtensionsProfile(browser_)));
+   toolbar_model_observation_.Observe(toolbar_model_.get());
+   auto* tab_list = TabListInterface::From(browser);
+   tab_list_interface_observation_.Observe(tab_list);
+@@ -499,7 +500,7 @@ void ExtensionsMenuViewModel::UpdateSiteAccess(
+     const url::Origin& target_origin,
+     PermissionsManager::UserSiteAccess site_access) {
+   content::WebContents* web_contents = GetActiveWebContents();
+-  Profile* profile = browser_->GetProfile();
++  Profile* profile = bro::profiles::ExtensionsProfile(browser_);
+   const extensions::Extension* extension = GetExtension(*profile, extension_id);
+   if (!web_contents || !extension) {
+     return;
+@@ -524,7 +525,7 @@ void ExtensionsMenuViewModel::UpdateSiteAccess(
+ void ExtensionsMenuViewModel::AllowHostAccessRequest(
+     const extensions::ExtensionId& extension_id) {
+   content::WebContents* web_contents = GetActiveWebContents();
+-  Profile* profile = browser_->GetProfile();
++  Profile* profile = bro::profiles::ExtensionsProfile(browser_);
+   const extensions::Extension* extension = GetExtension(*profile, extension_id);
+   if (!web_contents || !extension) {
+     return;
+@@ -550,7 +551,7 @@ void ExtensionsMenuViewModel::AllowHostAccessRequest(
+ void ExtensionsMenuViewModel::DismissHostAccessRequest(
+     const extensions::ExtensionId& extension_id) {
+   content::WebContents* web_contents = GetActiveWebContents();
+-  auto* permissions_manager = PermissionsManager::Get(browser_->GetProfile());
++  auto* permissions_manager = PermissionsManager::Get(bro::profiles::ExtensionsProfile(browser_));
+   CHECK(permissions_manager);
+   int tab_id = extensions::ExtensionTabUtil::GetTabId(web_contents);
+   permissions_manager->UserDismissedHostAccessRequest(web_contents, tab_id,
+@@ -563,7 +564,7 @@ void ExtensionsMenuViewModel::DismissHostAccessRequest(
+ void ExtensionsMenuViewModel::ShowHostAccessRequestsInToolbar(
+     const extensions::ExtensionId& extension_id,
+     bool show) {
+-  extensions::SitePermissionsHelper(browser_->GetProfile())
++  extensions::SitePermissionsHelper(bro::profiles::ExtensionsProfile(browser_))
+       .SetShowAccessRequestsInToolbar(extension_id, show);
+ 
+   LogShowHostAccessRequestInToolbar(show);
+@@ -573,7 +574,7 @@ void ExtensionsMenuViewModel::GrantSiteAccess(
+     const extensions::ExtensionId& extension_id,
+     const url::Origin& target_origin) {
+   content::WebContents* web_contents = GetActiveWebContents();
+-  auto* profile = browser_->GetProfile();
++  auto* profile = bro::profiles::ExtensionsProfile(browser_);
+   const extensions::Extension* extension = GetExtension(*profile, extension_id);
+   if (!web_contents || !extension) {
+     return;
+@@ -649,7 +650,7 @@ void ExtensionsMenuViewModel::RevokeSiteAccess(
+     const extensions::ExtensionId& extension_id,
+     const url::Origin& target_origin) {
+   content::WebContents* web_contents = GetActiveWebContents();
+-  auto* profile = browser_->GetProfile();
++  auto* profile = bro::profiles::ExtensionsProfile(browser_);
+   const extensions::Extension* extension = GetExtension(*profile, extension_id);
+   if (!web_contents || !extension) {
+     return;
+@@ -742,7 +743,7 @@ void ExtensionsMenuViewModel::UpdateSiteSetting(
+ 
+   extensions::TabHelper::FromWebContents(web_contents)
+       ->SetReloadRequired(site_setting);
+-  PermissionsManager::Get(browser_->GetProfile())
++  PermissionsManager::Get(bro::profiles::ExtensionsProfile(browser_))
+       ->UpdateUserSiteSetting(origin, site_setting);
+ 
+   LogSiteSettingsUpdate(site_setting);
+@@ -756,7 +757,7 @@ void ExtensionsMenuViewModel::ReloadWebContents() {
+ bool ExtensionsMenuViewModel::CanShowSitePermissionsPage(
+     const extensions::ExtensionId& extension_id) {
+   content::WebContents* web_contents = GetActiveWebContents();
+-  Profile* profile = browser_->GetProfile();
++  Profile* profile = bro::profiles::ExtensionsProfile(browser_);
+   ExtensionActionViewModel* action_model = GetActionViewModel(extension_id);
+   CHECK(action_model);
+   const extensions::Extension* extension = action_model->GetExtension();
+@@ -846,7 +847,7 @@ ExtensionsMenuViewModel::ExtensionSitePermissionsState
+ ExtensionsMenuViewModel::GetExtensionSitePermissionsState(
+     const extensions::ExtensionId& extension_id,
+     const gfx::Size& icon_size) {
+-  Profile* profile = browser_->GetProfile();
++  Profile* profile = bro::profiles::ExtensionsProfile(browser_);
+   auto* permissions_manager = PermissionsManager::Get(profile);
+ 
+   ExtensionActionViewModel* action_model = GetActionViewModel(extension_id);
+@@ -907,7 +908,7 @@ ExtensionsMenuViewModel::GetExtensionSitePermissionsState(
+ ExtensionsMenuViewModel::ControlState
+ ExtensionsMenuViewModel::GetExtensionShowRequestsToggleState(
+     const extensions::ExtensionId& extension_id) {
+-  SitePermissionsHelper permissions_helper(browser_->GetProfile());
++  SitePermissionsHelper permissions_helper(bro::profiles::ExtensionsProfile(browser_));
+   bool is_toggle_on =
+       permissions_helper.ShowAccessRequestsInToolbar(extension_id);
+ 
+@@ -923,7 +924,7 @@ ExtensionsMenuViewModel::MenuEntryState
+ ExtensionsMenuViewModel::GetMenuEntryState(
+     const extensions::ExtensionId& extension_id,
+     const gfx::Size& action_icon_size) {
+-  Profile* profile = browser_->GetProfile();
++  Profile* profile = bro::profiles::ExtensionsProfile(browser_);
+   ExtensionActionViewModel* action_model = GetActionViewModel(extension_id);
+   const extensions::Extension* extension = action_model->GetExtension();
+   CHECK(extension);
+@@ -969,7 +970,7 @@ ExtensionsMenuViewModel::GetOptionalSection() {
+   };
+ 
+   MainPageState state =
+-      GetMainPageState(*browser_->GetProfile(), *toolbar_model_, *web_contents);
++      GetMainPageState(*bro::profiles::ExtensionsProfile(browser_), *toolbar_model_, *web_contents);
+ 
+   if (state == MainPageState::kUserBlockedSite) {
+     return reload_required()
+@@ -989,7 +990,7 @@ ExtensionsMenuViewModel::GetOptionalSection() {
+ ExtensionsMenuViewModel::SiteSettingsState
+ ExtensionsMenuViewModel::GetSiteSettingsState() {
+   content::WebContents* web_contents = GetActiveWebContents();
+-  Profile* profile = browser_->GetProfile();
++  Profile* profile = bro::profiles::ExtensionsProfile(browser_);
+   ExtensionsMenuViewModel::SiteSettingsState site_settings;
+   if (!web_contents) {
+     site_settings.toggle.status = ControlState::Status::kHidden;
+@@ -1066,7 +1067,7 @@ void ExtensionsMenuViewModel::OnHostAccessRequestAdded(
+ 
+   // Ignore requests that are not active.
+   auto* permissions_manager =
+-      extensions::PermissionsManager::Get(browser_->GetProfile());
++      extensions::PermissionsManager::Get(bro::profiles::ExtensionsProfile(browser_));
+   if (!permissions_manager->HasActiveHostAccessRequest(tab_id, extension_id)) {
+     return;
+   }
+@@ -1091,7 +1092,7 @@ void ExtensionsMenuViewModel::OnHostAccessRequestUpdated(
+   }
+ 
+   auto* permissions_manager =
+-      extensions::PermissionsManager::Get(browser_->GetProfile());
++      extensions::PermissionsManager::Get(bro::profiles::ExtensionsProfile(browser_));
+   bool is_active =
+       permissions_manager->HasActiveHostAccessRequest(tab_id, extension_id);
+   bool is_on_menu_model =
+@@ -1385,7 +1386,7 @@ void ExtensionsMenuViewModel::UpdateHostAccessRequests() {
+   // Since action_models_ is sorted, iterating through it ensures
+   // host_access_requests_ is also sorted.
+   auto* permissions_manager =
+-      extensions::PermissionsManager::Get(browser_->GetProfile());
++      extensions::PermissionsManager::Get(bro::profiles::ExtensionsProfile(browser_));
+   int tab_id = extensions::ExtensionTabUtil::GetTabId(GetActiveWebContents());
+ 
+   for (const auto& action_model : action_models()) {
+diff --git a/chrome/browser/ui/extensions/extensions_toolbar_view_model.cc b/chrome/browser/ui/extensions/extensions_toolbar_view_model.cc
+index cac4d8d4be651..4d85e9be01902 100644
+--- a/chrome/browser/ui/extensions/extensions_toolbar_view_model.cc
++++ b/chrome/browser/ui/extensions/extensions_toolbar_view_model.cc
+@@ -4,6 +4,7 @@
+ 
+ #include "chrome/browser/ui/extensions/extensions_toolbar_view_model.h"
+ 
++#include "bro/browser/profiles/space_profiles.h"
+ #include <algorithm>
+ 
+ #include "base/containers/span.h"
+@@ -43,7 +44,7 @@ ExtensionsToolbarViewModel::ExtensionsToolbarViewModel(
+   }
+ 
+   permissions_manager_observation_.Observe(
+-      extensions::PermissionsManager::Get(browser_->GetProfile()));
++      extensions::PermissionsManager::Get(bro::profiles::ExtensionsProfile(browser_)));
+ 
+   if (actions_model_->actions_initialized()) {
+     OnToolbarModelInitialized();
+@@ -91,7 +92,7 @@ bool ExtensionsToolbarViewModel::IsActionDraggable(
+     return false;
+   }
+ 
+-  Profile* profile = browser_->GetProfile();
++  Profile* profile = bro::profiles::ExtensionsProfile(browser_);
+ 
+   // We don't allow dragging if the container isn't in the toolbar, or if
+   // the profile is incognito (to avoid changing state from an incognito
+@@ -235,7 +236,7 @@ ExtensionsToolbarViewModel::GetButtonState(
+     return ExtensionsToolbarButtonState::kDefault;
+   }
+ 
+-  Profile* profile = browser->GetProfile();
++  Profile* profile = bro::profiles::ExtensionsProfile(browser);
+   const GURL& url = web_contents.GetLastCommittedURL();
+ 
+   if (actions_model->IsRestrictedUrl(url)) {
+@@ -286,7 +287,7 @@ void ExtensionsToolbarViewModel::GrantSiteAccess(
+     return;
+   }
+ 
+-  Profile* profile = browser_->GetProfile();
++  Profile* profile = bro::profiles::ExtensionsProfile(browser_);
+   auto* registry = extensions::ExtensionRegistry::Get(profile);
+   std::vector<const extensions::Extension*> extensions_to_run;
+   for (const auto& id : extension_ids) {
+@@ -315,7 +316,7 @@ ExtensionsToolbarViewModel::GetRequestAccessButtonParams(
+     return params;
+   }
+ 
+-  Profile* profile = browser_->GetProfile();
++  Profile* profile = bro::profiles::ExtensionsProfile(browser_);
+   extensions::PermissionsManager* permissions_manager =
+       extensions::PermissionsManager::Get(profile);
+   auto origin = web_contents->GetPrimaryMainFrame()->GetLastCommittedOrigin();
+diff --git a/chrome/browser/ui/navigator/BUILD.gn b/chrome/browser/ui/navigator/BUILD.gn
+index e493af73a9b63..ab731923593b0 100644
+--- a/chrome/browser/ui/navigator/BUILD.gn
++++ b/chrome/browser/ui/navigator/BUILD.gn
+@@ -87,7 +87,7 @@ source_set("impl") {
+     ]
+ 
+     deps += [
+-      "//bro/browser/spaces:partitions",
++      "//bro/browser/profiles",
+       "//chrome/browser/apps/app_service",
+       "//chrome/browser/apps/link_capturing",
+       "//chrome/browser/ui:browser_init_state",
+diff --git a/chrome/browser/ui/navigator/browser_navigator.cc b/chrome/browser/ui/navigator/browser_navigator.cc
+index a3767bc495056..530d2c02c5753 100644
+--- a/chrome/browser/ui/navigator/browser_navigator.cc
++++ b/chrome/browser/ui/navigator/browser_navigator.cc
+@@ -21,7 +21,7 @@
+ #include "base/time/time.h"
+ #include "base/trace_event/trace_event.h"
+ #include "build/build_config.h"
+-#include "bro/browser/spaces/space_partitions.h"
++#include "bro/browser/profiles/space_profiles.h"
+ #include "chrome/browser/apps/app_service/web_contents_app_id_utils.h"
+ #include "chrome/browser/apps/link_capturing/link_capturing_tab_data.h"
+ #include "chrome/browser/browser_about_handler.h"
+@@ -172,6 +172,12 @@ BrowserWindowInterface* GetOrCreateBrowser(
+     bool should_trigger_session_restore) {
+   BrowserWindowInterface* browser =
+       ProfileBrowserCollection::GetForProfile(profile)->FindTabbedBrowser();
++  // Bro: a Space's profile has no window of its own.
++  profile = bro::profiles::WindowProfileOf(profile);
++  if (!browser) {
++    browser =
++        ProfileBrowserCollection::GetForProfile(profile)->FindTabbedBrowser();
++  }
+   return browser ? browser
+                  : CreateNormalBrowserForNavigation(
+                        profile, user_gesture, should_trigger_session_restore);
+@@ -581,22 +587,29 @@ std::unique_ptr<content::WebContents> CreateTargetContents(
+   // subsequent navigation is cross-process (i.e. cross-SiteInstance), then it
+   // will stay in the same BrowsingInstance (creating frame proxies as needed)
+   // preserving the requested opener relationship along the way.
++  // Bro: a new tab is of its opener's profile, of the page's it was asked
++  // from, or of the shown Space's.
++  Profile* profile = params.browser->GetProfile();
++  if (params.tab_profile) {
++    profile = params.tab_profile;
++  } else if (params.opener) {
++    profile = Profile::FromBrowserContext(params.opener->GetBrowserContext());
++  } else if (params.source_site_instance &&
++             bro::profiles::CanShareWindow(
++                 profile, params.source_site_instance->GetBrowserContext())) {
++    profile = Profile::FromBrowserContext(
++        params.source_site_instance->GetBrowserContext());
++  } else if (bro::profiles::IsSpaceProfile(params.initiating_profile)) {
++    profile = params.initiating_profile;
++  } else {
++    profile = bro::profiles::ForNewTab(params.browser, profile);
++  }
+   scoped_refptr<content::SiteInstance> initial_site_instance_for_new_contents =
+       params.opener ? params.opener->GetSiteInstance()
+-                    : tab_util::GetSiteInstanceForNewTab(
+-                          params.browser->GetProfile(), url);
+-  // Bro: a new tab goes to its Space's storage partition (separate Spaces);
+-  // with an opener, it shares the opener's.
+-  if (!params.opener) {
+-    if (scoped_refptr<content::SiteInstance> space_site_instance =
+-            bro::spaces::SiteInstanceForNewTab(
+-                params.browser, params.browser->GetProfile(), url)) {
+-      initial_site_instance_for_new_contents = space_site_instance;
+-    }
+-  }
++                    : tab_util::GetSiteInstanceForNewTab(profile, url);
+ 
+   WebContents::CreateParams create_params(
+-      params.browser->GetProfile(), initial_site_instance_for_new_contents);
++      profile, initial_site_instance_for_new_contents);
+   create_params.main_frame_name = params.frame_name;
+   if (params.opener) {
+     create_params.opener_id = params.opener->GetGlobalId();
+@@ -975,7 +988,9 @@ base::WeakPtr<content::NavigationHandle> NavigateImpl(
+ 
+   // Navigate() must not return early after this point.
+ 
+-  if (GetSourceProfile(params) != params->browser->GetProfile()) {
++  // Bro: the tabs of a window may be of its Spaces' profiles.
++  if (!bro::profiles::CanShareWindow(params->browser->GetProfile(),
++                                     GetSourceProfile(params))) {
+     // A tab is being opened from a link from a different profile, we must reset
+     // source information that may cause state to be shared.
+     params->opener = nullptr;
+diff --git a/chrome/browser/ui/navigator/browser_navigator_params.h b/chrome/browser/ui/navigator/browser_navigator_params.h
+index 2323487829825..ade540aa9c83b 100644
+--- a/chrome/browser/ui/navigator/browser_navigator_params.h
++++ b/chrome/browser/ui/navigator/browser_navigator_params.h
+@@ -317,6 +317,10 @@ struct NavigateParams {
+   // browser passed in via |browser|, it's profile will be used instead.
+   raw_ptr<Profile> initiating_profile = nullptr;
+ 
++  // Bro: the profile of the new tab, when it must be another than the shown
++  // Space's (bro/browser/profiles).
++  raw_ptr<Profile> tab_profile = nullptr;
++
+   // Indicates whether this navigation  should replace the current
+   // navigation entry.
+   bool should_replace_current_entry = false;
+diff --git a/chrome/browser/ui/profiles/profile_picker.cc b/chrome/browser/ui/profiles/profile_picker.cc
+index 9a073cd1c16a4..321ad70134241 100644
+--- a/chrome/browser/ui/profiles/profile_picker.cc
++++ b/chrome/browser/ui/profiles/profile_picker.cc
+@@ -227,8 +227,8 @@ StartupProfileMode ProfilePicker::GetStartupMode() {
+     return StartupProfileMode::kBrowserWindow;
+   }
+ 
+-  bool pref_enabled = g_browser_process->local_state()->GetBoolean(
+-      prefs::kBrowserShowProfilePickerOnStartup);
++  // Bro: the other profiles are its Spaces', never chosen at startup.
++  bool pref_enabled = false;
+   if (pref_enabled) {
+     return StartupProfileMode::kProfilePicker;
+   }
+diff --git a/chrome/browser/ui/tabs/BUILD.gn b/chrome/browser/ui/tabs/BUILD.gn
+index ef685bab09e4f..08d18d7cfdfcb 100644
+--- a/chrome/browser/ui/tabs/BUILD.gn
++++ b/chrome/browser/ui/tabs/BUILD.gn
+@@ -314,6 +314,7 @@ if (!is_android) {
+     ]
+ 
+     deps = [
++      "//bro/browser/profiles",
+       ":tab_group",
+       ":tab_menu",
+       ":tab_model",
+diff --git a/chrome/browser/ui/tabs/tab_model.cc b/chrome/browser/ui/tabs/tab_model.cc
+index 29bb29ba98527..ea11b1b920b8f 100644
+--- a/chrome/browser/ui/tabs/tab_model.cc
++++ b/chrome/browser/ui/tabs/tab_model.cc
+@@ -4,6 +4,7 @@
+ 
+ #include "chrome/browser/ui/tabs/tab_model.h"
+ 
++#include "bro/browser/profiles/space_profiles.h"
+ #include <memory>
+ 
+ #include "base/auto_reset.h"
+@@ -441,7 +442,9 @@ void TabModel::WriteIntoTrace(perfetto::TracedValue context) const {
+ 
+ std::unique_ptr<content::WebContents> TabModel::DiscardContents(
+     std::unique_ptr<content::WebContents> contents) {
+-  CHECK_EQ(contents_->GetBrowserContext(), contents->GetBrowserContext());
++  // Bro: a tab that changes Space may change profile.
++  CHECK(bro::profiles::CanShareWindow(contents_->GetBrowserContext(),
++                                      contents->GetBrowserContext()));
+   CreateSessionServiceTabHelper(contents.get());
+   will_discard_contents_callback_list_.Notify(this, contents_, contents.get());
+   contents_->RemoveUserData(tabs::TabLookupFromWebContents::UserDataKey());
+diff --git a/chrome/browser/ui/views/extensions/BUILD.gn b/chrome/browser/ui/views/extensions/BUILD.gn
+index bd7c40c02973c..2449977db8878 100644
+--- a/chrome/browser/ui/views/extensions/BUILD.gn
++++ b/chrome/browser/ui/views/extensions/BUILD.gn
+@@ -191,6 +191,7 @@ source_set("extensions_menu_item_view") {
+     "//ui/views",
+   ]
+   deps = [
++    "//bro/browser/profiles",
+     "//chrome/app:generated_resources",
+     "//chrome/app/vector_icons",
+     "//chrome/browser/profiles:profile",
+@@ -495,6 +496,7 @@ source_set("extensions_views_utils") {
+     "//ui/views",
+   ]
+   deps = [
++    "//bro/browser/profiles",
+     "//chrome/browser/ui/extensions",
+     "//chrome/browser/ui/extensions:extensions_menu_handler",
+     "//chrome/browser/ui/toolbar",
+@@ -617,6 +619,7 @@ source_set("extensions_menu_delegate_desktop") {
+     "//url",
+   ]
+   deps = [
++    "//bro/browser/profiles",
+     ":extension_action_delegate_desktop",
+     ":extension_view_utils",
+     ":extensions_container_views",
+@@ -683,6 +686,7 @@ source_set("extensions_menu_view") {
+     "//ui/views",
+   ]
+   deps = [
++    "//bro/browser/profiles",
+     ":extension_action_delegate_desktop",
+     ":extensions_container_views",
+     ":extensions_menu_item_view",
+@@ -891,6 +895,7 @@ source_set("extension_popup_impl") {
+   sources = [ "extension_popup.cc" ]
+   public_deps = [ ":extension_popup" ]
+   deps = [
++    "//bro/browser/profiles",
+     "//base",
+     "//chrome/browser/devtools",
+     "//chrome/browser/extensions",
+@@ -930,6 +935,7 @@ source_set("extensions_toolbar_desktop") {
+     "//ui/views",
+   ]
+   deps = [
++    "//bro/browser/profiles",
+     ":extension_action_delegate_desktop",
+     ":extensions_menu_coordinator",
+     ":extensions_menu_view",
+diff --git a/chrome/browser/ui/views/extensions/extension_keybinding_registry_views.cc b/chrome/browser/ui/views/extensions/extension_keybinding_registry_views.cc
+index 2692110fe172f..62cfdc5721d79 100644
+--- a/chrome/browser/ui/views/extensions/extension_keybinding_registry_views.cc
++++ b/chrome/browser/ui/views/extensions/extension_keybinding_registry_views.cc
+@@ -4,6 +4,7 @@
+ 
+ #include "chrome/browser/ui/views/extensions/extension_keybinding_registry_views.h"
+ 
++#include "bro/browser/profiles/space_profiles.h"
+ #include "chrome/browser/extensions/commands/command_service.h"
+ #include "chrome/browser/extensions/extension_commands_global_registry.h"
+ #include "chrome/browser/extensions/extension_keybinding_registry.h"
+@@ -34,7 +35,7 @@ ExtensionKeybindingRegistryViews::ExtensionKeybindingRegistryViews(
+     BrowserWindowInterface* browser,
+     ExtensionFilter extension_filter,
+     views::FocusManager* focus_manager)
+-    : ExtensionKeybindingRegistryViews(browser->GetProfile(),
++    : ExtensionKeybindingRegistryViews(bro::profiles::ExtensionsProfile(browser),
+                                        TabListInterface::From(browser),
+                                        extension_filter,
+                                        focus_manager) {
+diff --git a/chrome/browser/ui/views/extensions/extension_popup.cc b/chrome/browser/ui/views/extensions/extension_popup.cc
+index be3944ca440da..717c6d6d42340 100644
+--- a/chrome/browser/ui/views/extensions/extension_popup.cc
++++ b/chrome/browser/ui/views/extensions/extension_popup.cc
+@@ -4,6 +4,7 @@
+ 
+ #include "chrome/browser/ui/views/extensions/extension_popup.h"
+ 
++#include "bro/browser/profiles/space_profiles.h"
+ #include "base/check.h"
+ #include "base/functional/bind.h"
+ #include "base/memory/raw_ptr.h"
+@@ -291,7 +292,7 @@ ExtensionPopup::ExtensionPopup(
+   }
+ 
+   extension_view_ = AddChildView(std::make_unique<ExtensionViewViews>(
+-      browser_->GetProfile(), host_.get()));
++      bro::profiles::ExtensionsProfile(browser_), host_.get()));
+   extension_view_->SetContainer(this);
+   extension_view_->Init();
+ 
+diff --git a/chrome/browser/ui/views/extensions/extensions_menu_delegate_desktop.cc b/chrome/browser/ui/views/extensions/extensions_menu_delegate_desktop.cc
+index 008fe2c9c7279..dac7fa5f6f99d 100644
+--- a/chrome/browser/ui/views/extensions/extensions_menu_delegate_desktop.cc
++++ b/chrome/browser/ui/views/extensions/extensions_menu_delegate_desktop.cc
+@@ -4,6 +4,7 @@
+ 
+ #include "chrome/browser/ui/views/extensions/extensions_menu_delegate_desktop.h"
+ 
++#include "bro/browser/profiles/space_profiles.h"
+ #include <algorithm>
+ 
+ #include "base/check_deref.h"
+@@ -98,7 +99,7 @@ ExtensionsMenuDelegateDesktop::ExtensionsMenuDelegateDesktop(
+       bubble_contents_(bubble_contents),
+       menu_model_(std::make_unique<ExtensionsMenuViewModel>(browser_,
+                                                             /*delegate=*/this)),
+-      toolbar_model_(ToolbarActionsModel::Get(browser_->GetProfile())) {
++      toolbar_model_(ToolbarActionsModel::Get(bro::profiles::ExtensionsProfile(browser_))) {
+   menu_model_observation_.Observe(menu_model_.get());
+ }
+ 
+@@ -394,7 +395,7 @@ void ExtensionsMenuDelegateDesktop::OnUserPermissionsSettingsChanged() {
+       web_contents = browser_->GetTabStripModel()->GetActiveWebContents();
+     }
+     CHECK_NE(
+-        PermissionsManager::Get(browser_->GetProfile())
++        PermissionsManager::Get(bro::profiles::ExtensionsProfile(browser_))
+             ->GetUserSiteSetting(
+                 web_contents->GetPrimaryMainFrame()->GetLastCommittedOrigin()),
+         PermissionsManager::UserSiteSetting::kCustomizeByExtension,
+diff --git a/chrome/browser/ui/views/extensions/extensions_menu_item_view.cc b/chrome/browser/ui/views/extensions/extensions_menu_item_view.cc
+index 1a2736bc3f4a8..0bdddbd86f90c 100644
+--- a/chrome/browser/ui/views/extensions/extensions_menu_item_view.cc
++++ b/chrome/browser/ui/views/extensions/extensions_menu_item_view.cc
+@@ -4,6 +4,7 @@
+ 
+ #include "chrome/browser/ui/views/extensions/extensions_menu_item_view.h"
+ 
++#include "bro/browser/profiles/space_profiles.h"
+ #include <memory>
+ #include <string>
+ #include <utility>
+@@ -110,7 +111,7 @@ ExtensionMenuItemView::ExtensionMenuItemView(
+     bool allow_pinning)
+     : browser_(browser),
+       view_model_(std::move(view_model)),
+-      model_(ToolbarActionsModel::Get(browser_->GetProfile())) {
++      model_(ToolbarActionsModel::Get(bro::profiles::ExtensionsProfile(browser_))) {
+   CHECK(!base::FeatureList::IsEnabled(
+       extensions_features::kExtensionsMenuAccessControl));
+ 
+@@ -211,7 +212,7 @@ void ExtensionMenuItemView::UpdatePinButton(bool is_force_pinned,
+   // Extension pinning is not available in Incognito as it leaves a trace of
+   // user activity.
+   pin_button_->SetEnabled(!is_force_pinned &&
+-                          !browser_->GetProfile()->IsOffTheRecord());
++                          !bro::profiles::ExtensionsProfile(browser_)->IsOffTheRecord());
+ 
+   // Update the icon based on whether the extension is pinned.
+   const gfx::VectorIcon& icon =
+diff --git a/chrome/browser/ui/views/extensions/extensions_menu_view.cc b/chrome/browser/ui/views/extensions/extensions_menu_view.cc
+index 2bcb1bda8b739..1ebb70b8301d0 100644
+--- a/chrome/browser/ui/views/extensions/extensions_menu_view.cc
++++ b/chrome/browser/ui/views/extensions/extensions_menu_view.cc
+@@ -4,6 +4,7 @@
+ 
+ #include "chrome/browser/ui/views/extensions/extensions_menu_view.h"
+ 
++#include "bro/browser/profiles/space_profiles.h"
+ #include <algorithm>
+ 
+ #include "base/auto_reset.h"
+@@ -83,7 +84,7 @@ ExtensionsMenuView::ExtensionsMenuView(
+       browser_(browser),
+       extensions_container_(CHECK_DEREF(extensions_container)),
+       extensions_container_views_(extensions_container_views),
+-      toolbar_model_(ToolbarActionsModel::Get(browser_->GetProfile())),
++      toolbar_model_(ToolbarActionsModel::Get(bro::profiles::ExtensionsProfile(browser_))),
+       cant_access_{nullptr, nullptr,
+                    IDS_EXTENSIONS_MENU_CANT_ACCESS_SITE_DATA_SHORT,
+                    IDS_EXTENSIONS_MENU_CANT_ACCESS_SITE_DATA,
+diff --git a/chrome/browser/ui/views/extensions/extensions_toolbar_desktop.cc b/chrome/browser/ui/views/extensions/extensions_toolbar_desktop.cc
+index c696af1171428..1b6db8f2c6aef 100644
+--- a/chrome/browser/ui/views/extensions/extensions_toolbar_desktop.cc
++++ b/chrome/browser/ui/views/extensions/extensions_toolbar_desktop.cc
+@@ -4,6 +4,7 @@
+ 
+ #include "chrome/browser/ui/views/extensions/extensions_toolbar_desktop.h"
+ 
++#include "bro/browser/profiles/space_profiles.h"
+ #include <algorithm>
+ #include <memory>
+ #include <vector>
+@@ -152,7 +153,7 @@ ExtensionsToolbarDesktop::ExtensionsToolbarDesktop(
+     DisplayMode display_mode)
+     : ToolbarIconContainerView(/*uses_highlight=*/true),
+       browser_(browser),
+-      model_(ToolbarActionsModel::Get(browser_->GetProfile())),
++      model_(ToolbarActionsModel::Get(bro::profiles::ExtensionsProfile(browser_))),
+       display_mode_(display_mode),
+       action_hover_card_controller_(
+           std::make_unique<ToolbarActionHoverCardController>(this)),
+@@ -207,7 +208,7 @@ ExtensionsToolbarDesktop::ExtensionsToolbarDesktop(
+                                        views::FlexSpecification());
+   close_side_panel_button_ = AddChildView(std::move(close_side_panel_button));
+   UpdateCloseSidePanelButtonIcon();
+-  pref_change_registrar_.Init(browser_->GetProfile()->GetPrefs());
++  pref_change_registrar_.Init(bro::profiles::ExtensionsProfile(browser_)->GetPrefs());
+   pref_change_registrar_.Add(
+       prefs::kSidePanelHorizontalAlignment,
+       base::BindRepeating(
+@@ -389,7 +390,7 @@ void ExtensionsToolbarDesktop::UpdateAllIcons() {
+ void ExtensionsToolbarDesktop::ShowPinnedByDefaultIPH(
+     const extensions::ExtensionId& extension_id) {
+   if (!base::FeatureList::IsEnabled(features::kExtensionsPinnedByDefault) ||
+-      !browser_->GetProfile()->GetPrefs()->GetBoolean(
++      !bro::profiles::ExtensionsProfile(browser_)->GetPrefs()->GetBoolean(
+           prefs::kExtensionsPinnedByDefault)) {
+     return;
+   }
+@@ -802,12 +803,12 @@ void ExtensionsToolbarDesktop::WriteDragDataForView(View* sender,
+   // Fill in the remaining info.
+   size_t index = it - pinned_action_ids.cbegin();
+   BrowserActionDragData drag_data(extension_view->view_model()->GetId(), index);
+-  drag_data.Write(browser_->GetProfile(), data);
++  drag_data.Write(bro::profiles::ExtensionsProfile(browser_), data);
+ }
+ 
+ int ExtensionsToolbarDesktop::GetDragOperationsForView(View* sender,
+                                                        const gfx::Point& p) {
+-  return browser_->GetProfile()->IsOffTheRecord()
++  return bro::profiles::ExtensionsProfile(browser_)->IsOffTheRecord()
+              ? ui::DragDropTypes::DRAG_NONE
+              : ui::DragDropTypes::DRAG_MOVE;
+ }
+@@ -1027,7 +1028,7 @@ bool ExtensionsToolbarDesktop::AreDropTypesRequired() {
+ }
+ 
+ bool ExtensionsToolbarDesktop::CanDrop(const OSExchangeData& data) {
+-  return BrowserActionDragData::CanDrop(data, browser_->GetProfile());
++  return BrowserActionDragData::CanDrop(data, bro::profiles::ExtensionsProfile(browser_));
+ }
+ 
+ void ExtensionsToolbarDesktop::OnDragEntered(const ui::DropTargetEvent& event) {
+@@ -1358,7 +1359,7 @@ void ExtensionsToolbarDesktop::OnMouseMoved(const ui::MouseEvent& event) {
+ }
+ 
+ void ExtensionsToolbarDesktop::UpdateCloseSidePanelButtonIcon() {
+-  const bool is_right_aligned = browser_->GetProfile()->GetPrefs()->GetBoolean(
++  const bool is_right_aligned = bro::profiles::ExtensionsProfile(browser_)->GetPrefs()->GetBoolean(
+       prefs::kSidePanelHorizontalAlignment);
+   close_side_panel_button_->SetVectorIcon(
+       is_right_aligned                    ? features::IsRoundedIconsEnabled()
+@@ -1408,7 +1409,7 @@ void ExtensionsToolbarDesktop::MaybeShowIPH() {
+                    g_zero_state_promo_next_show_time_opt.value() &&
+                ArePromotionsEnabled() &&
+                !extensions::util::AnyCurrentlyInstalledExtensionIsFromWebstore(
+-                   browser_->GetProfile())) {
++                   bro::profiles::ExtensionsProfile(browser_))) {
+       g_zero_state_promo_next_show_time_opt =
+           base::TimeTicks::Now() + kZeroStatePromoIntervalBetweenLaunchAttempt;
+       BrowserUserEducationInterface::From(browser_)->MaybeShowFeaturePromo(
+diff --git a/chrome/browser/ui/views/toolbar/toolbar_view.cc b/chrome/browser/ui/views/toolbar/toolbar_view.cc
+index d452f18fb0c55..b75dca1c413db 100644
+--- a/chrome/browser/ui/views/toolbar/toolbar_view.cc
++++ b/chrome/browser/ui/views/toolbar/toolbar_view.cc
+@@ -1211,6 +1211,33 @@ void ToolbarView::AnimationProgressed(const gfx::Animation* animation) {
+       /*is_animating=*/true);
+ }
+ 
++ExtensionsToolbarDesktop* ToolbarView::ResetExtensions() {
++  if (!extensions_container_) {
++    return nullptr;
++  }
++  views::View* const parent = extensions_container_->parent();
++  const size_t index = parent->GetIndexOf(extensions_container_).value();
++  std::optional<views::FlexSpecification> flex;
++  if (const views::FlexSpecification* rule =
++          extensions_container_->GetProperty(views::kFlexBehaviorKey)) {
++    flex = *rule;
++  }
++  std::unique_ptr<views::View> before =
++      parent->RemoveChildViewT(extensions_container_.get());
++  extensions_toolbar_coordinator_.reset();
++  extensions_container_ = nullptr;
++  before.reset();
++  extensions_container_ = parent->AddChildViewAt(
++      std::make_unique<ExtensionsToolbarDesktop>(browser_), index);
++  extensions_toolbar_coordinator_ =
++      std::make_unique<ExtensionsToolbarCoordinator>(extensions_container_);
++  if (flex) {
++    extensions_container_->SetProperty(views::kFlexBehaviorKey, *flex);
++  }
++  extensions_container_->UpdateAllIcons();
++  return extensions_container_;
++}
++
+ void ToolbarView::Update(WebContents* tab) {
+   if (location_bar_) {
+     location_bar_->Update(tab);
+diff --git a/chrome/browser/ui/views/toolbar/toolbar_view.h b/chrome/browser/ui/views/toolbar/toolbar_view.h
+index be2907861d483..8db0d85b950e9 100644
+--- a/chrome/browser/ui/views/toolbar/toolbar_view.h
++++ b/chrome/browser/ui/views/toolbar/toolbar_view.h
+@@ -179,6 +179,13 @@ class ToolbarView : public views::AccessiblePaneView,
+   // Accessors.
+   BrowserWindowInterface* browser() const { return browser_; }
+   views::Button* GetChromeLabsButton() const;
++  // Bro: the extensions' buttons again, for another profile's; in place of
++  // those before, wherever they are (Bro's sidebar). Null without any.
++  ExtensionsToolbarDesktop* ResetExtensions();
++  ExtensionsToolbarDesktop* extensions_container() {
++    return extensions_container_;
++  }
++
+   ExtensionsToolbarDesktop* extensions_container_for_testing() const {
+     return extensions_container_;
+   }
+diff --git a/content/browser/dom_storage/session_storage_namespace_handle_impl.cc b/content/browser/dom_storage/session_storage_namespace_handle_impl.cc
+index 1badd8d8c6cfd..4d07282c007eb 100644
+--- a/content/browser/dom_storage/session_storage_namespace_handle_impl.cc
++++ b/content/browser/dom_storage/session_storage_namespace_handle_impl.cc
+@@ -11,8 +11,10 @@
+ #include "base/memory/ptr_util.h"
+ #include "components/services/storage/public/mojom/session_storage_control.mojom.h"
+ #include "content/browser/dom_storage/dom_storage_context_wrapper.h"
++#include "content/public/browser/browser_context.h"
+ #include "content/public/browser/browser_task_traits.h"
+ #include "content/public/browser/browser_thread.h"
++#include "content/public/browser/storage_partition.h"
+ #include "third_party/blink/public/common/dom_storage/session_storage_namespace_id.h"
+ #include "third_party/blink/public/common/features.h"
+ 
+@@ -78,6 +80,12 @@ SessionStorageNamespaceHandleImpl::Clone() {
+                    namespace_id_, true);
+ }
+ 
++bool SessionStorageNamespaceHandleImpl::IsFromBrowserContext(
++    BrowserContext* browser_context) {
++  return context_wrapper_.get() ==
++         browser_context->GetDefaultStoragePartition()->GetDOMStorageContext();
++}
++
+ bool SessionStorageNamespaceHandleImpl::IsFromContext(
+     DOMStorageContextWrapper* context) {
+   return context_wrapper_.get() == context;
+diff --git a/content/browser/dom_storage/session_storage_namespace_handle_impl.h b/content/browser/dom_storage/session_storage_namespace_handle_impl.h
+index 5cdcab94ff964..b113b99869485 100644
+--- a/content/browser/dom_storage/session_storage_namespace_handle_impl.h
++++ b/content/browser/dom_storage/session_storage_namespace_handle_impl.h
+@@ -55,6 +55,7 @@ class SessionStorageNamespaceHandleImpl : public SessionStorageNamespaceHandle {
+   const std::string& id() override;
+   void SetShouldPersist(bool should_persist) override;
+   bool should_persist() override;
++  bool IsFromBrowserContext(BrowserContext* browser_context) override;
+ 
+   scoped_refptr<SessionStorageNamespaceHandleImpl> Clone();
+   bool IsFromContext(DOMStorageContextWrapper* context);
+diff --git a/content/public/browser/session_storage_namespace_handle.h b/content/public/browser/session_storage_namespace_handle.h
+index 6ec57260db38d..bd0f59bd51b13 100644
+--- a/content/public/browser/session_storage_namespace_handle.h
++++ b/content/public/browser/session_storage_namespace_handle.h
+@@ -16,6 +16,8 @@
+ 
+ namespace content {
+ 
++class BrowserContext;
++
+ // This is a ref-counted class that represents a
+ // `SessionStorageNamespaceHandle`. On destruction it ensures that the storage
+ // namespace is destroyed.
+@@ -32,6 +34,10 @@ class SessionStorageNamespaceHandle
+ 
+   virtual bool should_persist() = 0;
+ 
++  // Bro: whether it is of `browser_context`'s default storage partition (a
++  // closed tab may come back in another profile than its own).
++  virtual bool IsFromBrowserContext(BrowserContext* browser_context) = 0;
++
+  protected:
+   friend class base::RefCountedThreadSafe<SessionStorageNamespaceHandle>;
+   virtual ~SessionStorageNamespaceHandle() {}

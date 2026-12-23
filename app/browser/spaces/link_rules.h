@@ -53,6 +53,10 @@ void SaveLinkRules(PrefService* prefs, const std::vector<LinkRule>& rules);
 
 // The site a rule for `url` matches: its host without "www.".
 std::string SiteOf(const GURL& url);
+// Whether `page` is still what `link` (a pinned site's) opens: the same
+// address, but for http or https, "www.", a final slash and a place in the
+// page (#…; not a page of its own, #/…, when the link names one).
+bool IsSameLink(const GURL& link, const GURL& page);
 // "Figma.com " → "figma.com"; a pasted address gives its site; empty when
 // it isn't one.
 std::string NormalizeSite(const std::string& text);

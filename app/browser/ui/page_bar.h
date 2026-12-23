@@ -38,7 +38,8 @@ class SplitPageStrip;
 // The bar on top of each page, in its card (docs/BARRE-ADRESSE.md, like
 // Arc's): back, forward and reload on the left (after the sidebar's button
 // while the sidebar is hidden), the site's name in the middle, the extensions
-// and the site's settings on the right. In a split, every page has its own,
+// and the site's settings on the right, after the mini player's button while
+// the page has a video. In a split, every page has its own,
 // which acts on its page.
 //
 // The active page's bar borrows Chromium's location bar and extensions
@@ -141,12 +142,15 @@ class PageBar : public SplitStrip,
   raw_ptr<views::View> inspect_ = nullptr;
   raw_ptr<views::View> dev_tools_ = nullptr;
   raw_ptr<ExtensionsHost> extensions_host_ = nullptr;
+  raw_ptr<views::View> pip_ = nullptr;
   raw_ptr<views::View> site_ = nullptr;
   raw_ptr<views::View> unsplit_ = nullptr;
   raw_ptr<views::View> remove_ = nullptr;
 
   base::CallbackListSubscription attached_subscription_;
   base::CallbackListSubscription controller_subscription_;
+  // The page's video comes, goes, or changes place (video_pip.h).
+  base::CallbackListSubscription video_subscription_;
   PrefChangeRegistrar prefs_;
   base::WeakPtrFactory<PageBar> weak_factory_{this};
 };

@@ -434,6 +434,20 @@ final class TabsViewTests: XCTestCase {
     XCTAssertFalse(app.staticTexts[Self.news].waitForExistence(timeout: 4))
   }
 
+  /// Before the first page, the search field offers nothing to freeze or
+  /// clear, and leaving it shows the Tabs view, never an empty screen.
+  func testNoEmptyScreenBeforeTheFirstPage() {
+    app.terminate()
+    app.launchArguments = ["-bro-demo", "-bro-demo-empty"] + Self.french
+    app.launch()
+    let show = app.buttons["Afficher les onglets"]
+    XCTAssertTrue(show.waitForExistence(timeout: 10))
+    XCTAssertFalse(app.buttons["Geler les onglets inactifs"].exists)
+    XCTAssertFalse(app.buttons["Nettoyer les onglets du jour"].exists)
+    show.tap()
+    XCTAssertTrue(app.staticTexts["Épinglés"].waitForExistence(timeout: 5))
+  }
+
   func testTapOpensATab() {
     openTabs()
     let tab = row("Numerama")

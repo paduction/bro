@@ -128,6 +128,16 @@ enum class Icon {
   // Books on a shelf (the library), a picture.
   kLibrary,
   kImage,
+  // A head and shoulders (a Space's profile).
+  kPerson,
+  // The tabs' menu: two sheets (duplicate), a pin crossed out, an arrow
+  // turning back (a pinned site's link), a phone.
+  kDuplicate,
+  kUnpin,
+  kReturn,
+  kPhone,
+  // Two arrows (a split's pages change sides).
+  kSwap,
 };
 
 // Draws `icon` scaled into `bounds` (square) in `color`.

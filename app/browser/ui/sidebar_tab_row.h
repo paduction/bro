@@ -9,8 +9,6 @@
 #include "base/memory/raw_ptr.h"
 #include "base/memory/weak_ptr.h"
 #include "base/task/cancelable_task_tracker.h"
-#include "base/time/time.h"
-#include "base/timer/timer.h"
 #include "bro/browser/ui/bro_icons.h"
 #include "bro/browser/ui/bro_menu.h"
 #include "bro/browser/ui/spaces_controller.h"
@@ -32,6 +30,7 @@ class Throbber;
 namespace bro {
 
 class InlineRenameField;
+class VideoPip;
 
 // What a row shows: an open tab, a pinned site (open or not), or both; or
 // a split view, given by one of its tabs.
@@ -50,8 +49,10 @@ struct RowSpec {
 //
 // States (design system "États d'un onglet"): a frozen or sleeping tab has a
 // desaturated favicon, a tertiary title and a moon; loading shows a spinner;
-// audio shows a speaker. Hovering shows the tab's memory and CPU ("412 Mo ·
-// 9 %"), or "En veille" for a sleeping tab.
+// sound shows a speaker after the icon (a click mutes the tab, another gives
+// the sound back). A pinned site's tab that left its link has a "/" there, and
+// its icon turns into the way back under the pointer. Hovering shows the close
+// button and, with a video, the mini player's.
 //
 // A split row (maquette BroWindow, "Split") shows its pages' favicons in a
 // frame and their titles joined by " · "; its button separates the pages.
@@ -142,6 +143,10 @@ class SidebarTabRow : public views::Button,
                             std::u16string text,
                             std::optional<Icon> icon,
                             std::u16string shortcut = u"");
+  // What the page plays: its video, its sound.
+  void AddPlaying(BroMenu::Page& page);
+  // The iPhone, then "Ouvrir ailleurs": another window, screen or split.
+  void AddElsewhere(BroMenu::Page& page);
   // "Envoyer vers": the drawn screen picker, with several screens.
   void AddScreens(BroMenu::Page& page);
   // "Plein écran sur l'écran N" (a sub-page with three screens or more).
@@ -157,14 +162,13 @@ class SidebarTabRow : public views::Button,
   // Smaller in a folder, whose own icon leads.
   int FaviconSize() const;
   gfx::Rect FaviconBounds() const;
-  // Hover metrics: memory from Chromium's tab helper, CPU from two
-  // Resource Attribution samples taken while the row is hovered.
-  void StartMetrics();
-  void StopMetrics();
-  void SampleCpu();
-  // Cumulative CPU of the row's pages, measured at `time`.
-  void OnCpuSample(base::TimeDelta cpu, base::TimeTicks time);
-  void UpdateMetricsText();
+  // After the icon and what follows it: the "/", the speaker.
+  int TitleX() const;
+  // The site's icon, unless the way back to the pinned link is there.
+  void ShowIcon();
+  void PostCommand(int command_id);
+  // The row's page with a video for the mini player, or null.
+  VideoPip* Video() const;
 
   const raw_ptr<SpacesController> controller_;
   const RowSpec spec_;
@@ -179,15 +183,17 @@ class SidebarTabRow : public views::Button,
   GURL title_url_;
   raw_ptr<views::ImageButton> close_ = nullptr;
   raw_ptr<views::Throbber> throbber_ = nullptr;
-  raw_ptr<views::Label> metrics_ = nullptr;
+  // Back to the pinned link (pinned sites only), the speaker, the video.
+  raw_ptr<views::Button> return_ = nullptr;
+  raw_ptr<views::Button> sound_ = nullptr;
+  raw_ptr<views::Button> pip_ = nullptr;
   SpacesController::TabState state_;
   // kRowInset, 4 px more in a folder's card.
   int RowInset() const;
   bool hovered_ = false;
-  base::RepeatingTimer cpu_timer_;
-  std::optional<base::TimeDelta> last_cpu_;
-  base::TimeTicks last_cpu_time_;
-  std::optional<int> cpu_percent_;
+  // On another page than its pinned link's.
+  bool away_ = false;
+  bool icon_hidden_ = false;
   bool active_ = false;
   // Its background comes and goes in a fade.
   gfx::SlideAnimation active_fade_{this};

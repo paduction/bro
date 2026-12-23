@@ -578,10 +578,14 @@ class FavoriteTile : public views::Button,
       return BroMenu::Item{
           .text = std::move(text),
           .icon = icon,
-          .trailing = favorite->size == size ? u"✓" : u"",
           .run = base::BindRepeating(&SpacesController::SetFavoriteSize,
-                                     controller, id, size)};
+                                     controller, id, size),
+          .selected = favorite->size == size};
     };
+    page.actions = {
+        size_item(Tr(u"Normale"), Icon::kTileSmall, spaces::TileSize::kNormal),
+        size_item(Tr(u"Large"), Icon::kTileWide, spaces::TileSize::kWide),
+        size_item(Tr(u"Grande"), Icon::kTileBig, spaces::TileSize::kBig)};
     // A favorite holding several tabs: its pages (a sub-page), then the
     // prototype's group items.
     const size_t count = controller->SharedTabsForFavorite(id).size();
@@ -615,15 +619,6 @@ class FavoriteTile : public views::Button,
            .icon = Icon::kX,
            .run = run(&SpacesController::CloseOtherFavoriteTabs)});
     }
-    page.items.push_back(size_item(Tr(u"Taille normale"), Icon::kTileSmall,
-                                   spaces::TileSize::kNormal));
-    if (count > 1) {
-      page.items.back().separator_before = true;
-    }
-    page.items.push_back(size_item(Tr(u"Large · 2 × 1"), Icon::kTileWide,
-                                   spaces::TileSize::kWide));
-    page.items.push_back(size_item(Tr(u"Grande · 2 × 2"), Icon::kTileBig,
-                                   spaces::TileSize::kBig));
     page.items.push_back(
         {.text = Tr(u"Retirer des favoris"),
          .icon = Icon::kStar,
@@ -751,7 +746,7 @@ class FavoriteTile : public views::Button,
   }
 
   void FetchFavicon(const std::string& url) {
-    FetchSiteIcon(controller_->profile(), GURL(url),
+    FetchSiteIcon(controller_->active_profile(), GURL(url),
                   base::BindOnce(
                       [](FavoriteTile* tile, ui::ImageModel icon) {
                         if (icon.IsEmpty()) {

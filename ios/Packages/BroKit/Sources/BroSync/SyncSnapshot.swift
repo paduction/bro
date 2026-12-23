@@ -100,6 +100,7 @@ enum SyncMapping {
       // The Mac's only: absent here, kept as it is in iCloud.
       if let intensity = space.intensity { fields["intensity"] = .int(intensity) }
       if let theme = space.theme { fields["theme"] = .int(theme) }
+      if let profile = space.profile { fields["profile"] = .string(profile) }
       result.append((SyncRecord(type: .space, key: space.id, fields: fields), "spaces"))
       func add(_ entries: [PinnedEntry], parent: String) {
         for entry in entries {
@@ -241,7 +242,8 @@ enum SyncMapping {
         ownFavorites: record["ownFavorites"]?.bool ?? false,
         pinned: entries,
         intensity: record["intensity"]?.int,
-        theme: record["theme"]?.int))
+        theme: record["theme"]?.int,
+        profile: record["profile"]?.string))
     }
     for record in ordered(.favorite) {
       snapshot.favorites.append(Favorite(

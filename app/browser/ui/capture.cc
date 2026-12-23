@@ -23,6 +23,7 @@
 #include "base/task/sequenced_task_runner.h"
 #include "base/task/thread_pool.h"
 #include "base/time/time.h"
+#include "bro/browser/profiles/space_profiles.h"
 #include "bro/browser/ui/bro_design_tokens.h"
 #include "bro/browser/ui/bro_icons.h"
 #include "bro/browser/ui/bro_strings.h"
@@ -292,7 +293,7 @@ class CaptureCard : public views::View {
     if (contents_) {
       // In the library's images.
       RememberCapture(
-          Profile::FromBrowserContext(contents_->GetBrowserContext())
+          profiles::BroProfileOf(contents_.get())
               ->GetPrefs(),
           path);
     }

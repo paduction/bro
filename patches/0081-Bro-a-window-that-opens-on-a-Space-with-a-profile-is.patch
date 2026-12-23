@@ -1,0 +1,28 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Bro <contact@browith.me>
+Date: Wed, 23 Dec 2026 02:40:11 +0100
+Subject: [PATCH] Bro: a window that opens on a Space with a profile is made
+ once
+
+The extensions' profile changed before the window had its extension controller: Bro crashed at launch.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/chrome/browser/ui/browser_window/internal/browser_window_features.cc b/chrome/browser/ui/browser_window/internal/browser_window_features.cc
+index 3c449c63c6d88..54d4ae3e9a687 100644
+--- a/chrome/browser/ui/browser_window/internal/browser_window_features.cc
++++ b/chrome/browser/ui/browser_window/internal/browser_window_features.cc
+@@ -1164,6 +1164,13 @@ void BrowserWindowFeatures::InitPostBrowserViewConstruction(
+ void BrowserWindowFeatures::SetExtensionsProfile(BrowserView* browser_view,
+                                                  Profile* profile) {
+   BrowserWindowInterface* browser = browser_view->browser();
++  // The window is still being made (it opens on a Space with a profile):
++  // InitPostWindowConstruction() makes the rest, once, with that profile.
++  if (!extension_window_controller_) {
++    bro::profiles::SetExtensionsProfile(browser, profile);
++    browser_view->toolbar()->ResetExtensions();
++    return;
++  }
+   // An open popup closes first: the window, active again, tells the shortcuts.
+   if (ExtensionsToolbarDesktop* extensions =
+           browser_view->toolbar()->extensions_container()) {

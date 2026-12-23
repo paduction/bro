@@ -18,6 +18,7 @@
 #include "base/strings/utf_string_conversions.h"
 #include "base/task/sequenced_task_runner.h"
 #include "base/values.h"
+#include "bro/browser/profiles/space_profiles.h"
 #include "bro/browser/shortcuts/shortcut_service.h"
 #include "bro/browser/spaces/spaces_prefs.h"
 #include "bro/browser/ui/bro_design_tokens.h"
@@ -70,7 +71,7 @@ const std::u16string& ReaderScript() {
 
 PrefService* PrefsFor(content::WebContents* contents) {
   // Private windows too keep the settings of the profile.
-  return Profile::FromBrowserContext(contents->GetBrowserContext())
+  return profiles::BroProfileOf(contents)
       ->GetOriginalProfile()
       ->GetPrefs();
 }

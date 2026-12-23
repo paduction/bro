@@ -7,6 +7,7 @@
 #include <string_view>
 
 #include "base/barrier_callback.h"
+#include "base/barrier_closure.h"
 #include "base/files/file_util.h"
 #include "base/functional/bind.h"
 #include "base/functional/callback_helpers.h"
@@ -19,6 +20,7 @@
 #include "bro/browser/import/arc_archive.h"
 #include "bro/browser/import/database_copy.h"
 #include "bro/browser/import/zen_import.h"
+#include "bro/browser/profiles/space_profiles.h"
 #include "bro/browser/spaces/arc_import.h"
 #include "bro/browser/spaces/browser_import.h"
 #include "bro/browser/spaces/import_root.h"
@@ -313,10 +315,15 @@ bool ImportService::Start(base::WeakPtr<SpacesController> controller,
   source_ = std::move(source);
   // In the order of DataType: the archive needs the Spaces.
   std::ranges::sort(types, std::ranges::greater());
-  queue_ = std::move(types);
+  queue_.clear();
+  for (DataType type : types) {
+    queue_.push_back({type});
+  }
+  parts_.clear();
+  part_ = 0;
   space_targets_.clear();
   report_.reset();
-  progress_ = ImportProgress{.source = source_.name, .type = queue_.back()};
+  progress_ = ImportProgress{.source = source_.name, .type = queue_.back().type};
   listeners_.Notify();
 
   reader_->PostTask(FROM_HERE,
@@ -336,7 +343,8 @@ bool ImportService::Start(base::WeakPtr<SpacesController> controller,
             }
             self->report_.emplace().source = self->source_.name;
             // Only what the file holds.
-            std::erase_if(self->queue_, [&](DataType type) {
+            std::erase_if(self->queue_, [&](const Job& job) {
+              const DataType type = job.type;
               return (type == DataType::kBookmarks &&
                       files.bookmarks_html.empty()) ||
                      (type == DataType::kHistory &&
@@ -366,11 +374,14 @@ void ImportService::Next() {
     visits_.clear();
     logins_ = importer::ImportedLogins();
     engines_loaded_ = {};
+    parts_.clear();
+    part_ = 0;
     progress_.reset();
     listeners_.Notify();
     return;
   }
-  const DataType type = queue_.back();
+  const DataType type = queue_.back().type;
+  part_ = queue_.back().part;
   queue_.pop_back();
   progress_ = ImportProgress{.source = source_.name, .type = type};
   listeners_.Notify();
@@ -403,8 +414,75 @@ void ImportService::Next() {
 }
 
 void ImportService::Finish(ImportOutcome outcome) {
-  report_->outcomes.push_back(outcome);
+  // The parts of one kind of data make one line.
+  if (!report_->outcomes.empty() &&
+      report_->outcomes.back().type == outcome.type) {
+    ImportOutcome& whole = report_->outcomes.back();
+    if (outcome.status == ImportOutcome::Status::kDone ||
+        whole.status == ImportOutcome::Status::kNothing) {
+      whole.status = outcome.status;
+    }
+    whole.added += outcome.added;
+    whole.already += outcome.already;
+    whole.ignored += outcome.ignored;
+    whole.not_sites += outcome.not_sites;
+    whole.undecrypted += outcome.undecrypted;
+    whole.partitioned |= outcome.partitioned;
+    whole.containers |= outcome.containers;
+  } else {
+    report_->outcomes.push_back(outcome);
+  }
   Next();
+}
+
+void ImportService::SplitByProfile(
+    const std::map<std::string, std::string>& profiles) {
+  if (profiles.empty()) {
+    return;
+  }
+  parts_.push_back({source_, std::string()});
+  parts_.front().source.profiles.clear();
+  parts_.front().source.cookies_profile = 0;
+  for (size_t i = 0; i < source_.profiles.size(); ++i) {
+    const base::FilePath& folder = source_.profiles[i];
+    if (auto it = profiles.find(folder.BaseName().value());
+        it != profiles.end()) {
+      Part part{source_, it->second};
+      part.source.profiles = {folder};
+      part.source.cookies_profile = 0;
+      parts_.push_back(std::move(part));
+      continue;
+    }
+    if (i == source_.cookies_profile) {
+      parts_.front().source.cookies_profile =
+          parts_.front().source.profiles.size();
+    }
+    parts_.front().source.profiles.push_back(folder);
+  }
+  std::vector<Job> split;
+  for (const Job& job : queue_) {
+    if (job.type == DataType::kHistory || job.type == DataType::kPasswords ||
+        job.type == DataType::kCookies) {
+      // The common one's first: the last here.
+      for (size_t i = parts_.size() - 1; i > 0; --i) {
+        split.push_back({job.type, i});
+      }
+      if (parts_.front().source.profiles.empty()) {
+        continue;
+      }
+    }
+    split.push_back(job);
+  }
+  queue_ = std::move(split);
+}
+
+Profile* ImportService::target() {
+  return part_ < parts_.size() ? profiles::Get(profile_, parts_[part_].profile)
+                               : profile_.get();
+}
+
+const ImportSource& ImportService::source() const {
+  return part_ < parts_.size() ? parts_[part_].source : source_;
 }
 
 void ImportService::FinishWith(DataType type, ImportOutcome::Status status) {
@@ -473,10 +551,20 @@ void ImportService::ImportSpaces() {
             SpacesController::ArcImportResult result =
                 self->controller_->AddImportedSpaces(*std::move(read));
             self->space_targets_ = std::move(result.targets);
-            self->Finish({.type = DataType::kSpaces,
-                          .added = result.spaces,
-                          .pinned = result.pinned,
-                          .favorites = result.favorites});
+            self->SplitByProfile(result.profiles);
+            // Once the profiles are there.
+            auto loaded = base::BarrierClosure(
+                result.profiles.size() + 1,
+                base::BindOnce(&ImportService::Finish, self,
+                               ImportOutcome{.type = DataType::kSpaces,
+                                             .added = result.spaces,
+                                             .pinned = result.pinned,
+                                             .favorites = result.favorites}));
+            for (const auto& [folder, id] : result.profiles) {
+              profiles::Load(self->profile_, id,
+                             base::IgnoreArgs<Profile*>(loaded));
+            }
+            loaded.Run();
           },
           weak_factory_.GetWeakPtr()));
 }
@@ -590,13 +678,13 @@ void ImportService::OnBookmarksRead(ReadBookmarksResult read) {
 
 history::HistoryService* ImportService::GetHistory() {
   return HistoryServiceFactory::GetForProfile(
-      profile_, ServiceAccessType::EXPLICIT_ACCESS);
+      target(), ServiceAccessType::EXPLICIT_ACCESS);
 }
 
 void ImportService::ImportHistory() {
   reader_->PostTaskAndReplyWithResult(
       FROM_HERE,
-      base::BindOnce(&ReadHistory, source_,
+      base::BindOnce(&ReadHistory, source(),
                      files_ ? std::move(files_->history_json) : std::string()),
       base::BindOnce(&ImportService::OnHistoryRead,
                      weak_factory_.GetWeakPtr()));
@@ -658,7 +746,7 @@ void ImportService::AddVisits() {
     rows.push_back(std::move(row));
   }
   const GURL last = rows.back().url();
-  GetHistory()->AddPagesWithDetails(rows, VisitSourceOf(source_.kind));
+  GetHistory()->AddPagesWithDetails(rows, VisitSourceOf(source().kind));
   SetProgress(next_visit_, visits_.size());
   // Answered once these are written: the history does one thing at a time.
   GetHistory()->QueryURL(
@@ -676,7 +764,7 @@ void ImportService::AddVisits() {
 // MARK: Passwords.
 
 void ImportService::ImportPasswords() {
-  if (source_.kind == SourceKind::kFile) {
+  if (source().kind == SourceKind::kFile) {
     reader_->PostTaskAndReplyWithResult(
         FROM_HERE,
         base::BindOnce(&ReadLoginsCsv, std::move(files_->passwords_csv)),
@@ -684,10 +772,10 @@ void ImportService::ImportPasswords() {
                        weak_factory_.GetWeakPtr()));
     return;
   }
-  if (IsMozilla(source_)) {
+  if (IsMozilla(source())) {
     reader_->PostTaskAndReplyWithResult(
         FROM_HERE,
-        base::BindOnce(&importer::ReadMozillaLogins, source_.profiles.front()),
+        base::BindOnce(&importer::ReadMozillaLogins, source().profiles.front()),
         base::BindOnce(&ImportService::OnLoginsRead,
                        weak_factory_.GetWeakPtr()));
     return;
@@ -700,7 +788,7 @@ void ImportService::ImportPasswords() {
                 }
                 self->reader_->PostTaskAndReplyWithResult(
                     FROM_HERE,
-                    base::BindOnce(&ReadLogins, self->source_, self->key_->key),
+                    base::BindOnce(&ReadLogins, self->source(), self->key_->key),
                     base::BindOnce(&ImportService::OnLoginsRead, self));
               },
               weak_factory_.GetWeakPtr()));
@@ -709,7 +797,7 @@ void ImportService::ImportPasswords() {
 void ImportService::OnLoginsRead(importer::ImportedLogins read) {
   scoped_refptr<password_manager::PasswordStoreInterface> store =
       ProfilePasswordStoreFactory::GetForProfile(
-          profile_, ServiceAccessType::EXPLICIT_ACCESS);
+          target(), ServiceAccessType::EXPLICIT_ACCESS);
   if (read.status != ReadStatus::kOk || !store) {
     FinishWith(DataType::kPasswords, read.status != ReadStatus::kOk
                                          ? StatusOf(read.status)
@@ -718,7 +806,7 @@ void ImportService::OnLoginsRead(importer::ImportedLogins read) {
   }
   logins_outcome_ = ImportOutcome{DataType::kPasswords};
   // A file's are of any kind: rows with a hole in them too.
-  (source_.kind == SourceKind::kFile ? logins_outcome_.ignored
+  (source().kind == SourceKind::kFile ? logins_outcome_.ignored
                                      : logins_outcome_.not_sites) =
       read.ignored;
   logins_outcome_.undecrypted = read.undecrypted;
@@ -784,10 +872,10 @@ void ImportService::OnGetPasswordStoreResultsOrErrorFrom(
 // MARK: Cookies.
 
 void ImportService::ImportCookies() {
-  if (IsMozilla(source_)) {
+  if (IsMozilla(source())) {
     reader_->PostTaskAndReplyWithResult(
         FROM_HERE,
-        base::BindOnce(&importer::ReadMozillaCookies, source_.profiles.front()),
+        base::BindOnce(&importer::ReadMozillaCookies, source().profiles.front()),
         base::BindOnce(&ImportService::OnCookiesRead,
                        weak_factory_.GetWeakPtr()));
     return;
@@ -802,8 +890,8 @@ void ImportService::ImportCookies() {
             self->reader_->PostTaskAndReplyWithResult(
                 FROM_HERE,
                 base::BindOnce(&importer::ReadChromiumCookies,
-                               self->source_.profiles.at(
-                                   self->source_.cookies_profile),
+                               self->source().profiles.at(
+                                   self->source().cookies_profile),
                                *self->key_->key),
                 base::BindOnce(&ImportService::OnCookiesRead, self));
           },
@@ -815,7 +903,7 @@ void ImportService::OnCookiesRead(importer::ImportedCookies read) {
     FinishWith(DataType::kCookies, StatusOf(read.status));
     return;
   }
-  profile_->GetDefaultStoragePartition()
+  target()->GetDefaultStoragePartition()
       ->GetCookieManagerForBrowserProcess()
       ->GetAllCookies(mojo::WrapCallbackWithDropHandler(
           base::BindOnce(&ImportService::OnCookiesKnown,
@@ -847,7 +935,7 @@ void ImportService::OnCookiesKnown(
       added.size(), base::BindOnce(&ImportService::OnCookiesSet,
                                    weak_factory_.GetWeakPtr(), outcome));
   network::mojom::CookieManager* cookies =
-      profile_->GetDefaultStoragePartition()
+      target()->GetDefaultStoragePartition()
           ->GetCookieManagerForBrowserProcess();
   for (const importer::ImportedCookie& imported : added) {
     const std::string site = importer::CookieSite(imported.host_key);
@@ -886,7 +974,7 @@ void ImportService::OnCookiesSet(
   outcome.ignored = std::ranges::count_if(
       refused, [&](const std::string& site) { return !in.contains(site); });
   // Written now: they would be lost if Bro stopped abruptly.
-  profile_->GetDefaultStoragePartition()
+  target()->GetDefaultStoragePartition()
       ->GetCookieManagerForBrowserProcess()
       ->FlushCookieStore(base::DoNothing());
   Finish(outcome);

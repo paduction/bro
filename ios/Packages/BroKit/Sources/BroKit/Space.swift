@@ -23,11 +23,23 @@ public struct Space: Codable, Hashable, Sendable, Identifiable {
   public var intensity: Int?
   /// The Mac window's gradient (spaces_prefs.h, SpaceTheme); as above.
   public var theme: Int?
+  /// Its profile on the Mac (its sign-ins, history and extensions apart from
+  /// the other Spaces'); empty: the common one; nil: not said, left as it is.
+  public var profile: String?
+
+  /// The favorites it shows (Favorite.space): its own, or those shared by
+  /// the Spaces of its profile (spaces_prefs.h, SharedFavoritesOf).
+  public var favoritesScope: String {
+    if ownFavorites { return id }
+    guard let profile, !profile.isEmpty else { return "" }
+    return "profile:\(profile)"
+  }
 
   public init(id: String = PinnedEntry.newID(), name: String, hue: Int,
               search: String = "", icon: String = "", partition: String? = nil,
               ownFavorites: Bool = false, pinned: [PinnedEntry] = [],
-              intensity: Int? = nil, theme: Int? = nil) {
+              intensity: Int? = nil, theme: Int? = nil,
+              profile: String? = nil) {
     self.id = id
     self.name = name
     self.hue = hue
@@ -39,10 +51,11 @@ public struct Space: Codable, Hashable, Sendable, Identifiable {
     self.pinned = pinned
     self.intensity = intensity
     self.theme = theme
+    self.profile = profile
   }
 
   enum CodingKeys: String, CodingKey {
-    case id, name, hue, search, icon, partition, pinned, intensity, theme
+    case id, name, hue, search, icon, partition, pinned, intensity, theme, profile
     case ownFavorites = "own_favorites"
   }
 
@@ -59,6 +72,7 @@ public struct Space: Codable, Hashable, Sendable, Identifiable {
     pinned = try c.decodeIfPresent([PinnedEntry].self, forKey: .pinned) ?? []
     intensity = try c.decodeIfPresent(Int.self, forKey: .intensity)
     theme = try c.decodeIfPresent(Int.self, forKey: .theme)
+    profile = try c.decodeIfPresent(String.self, forKey: .profile)
   }
 
   /// One of the Spaces a first start makes (Mac or iPhone), in either

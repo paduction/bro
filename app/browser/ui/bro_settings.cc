@@ -1687,6 +1687,11 @@ class SettingsView : public views::View,
       AddBlockedSite();
     } else if (sender == rule_site_->field()) {
       AddRule();
+    } else if (sender == new_profile_->field()) {
+      AddProfile();
+    } else {
+      // A profile's name.
+      EndProfileRename();
     }
     return true;
   }
@@ -1696,6 +1701,8 @@ class SettingsView : public views::View,
     if (sender == rule_site_->field()) {
       add_rule_->SetEnabled(
           !spaces::NormalizeSite(base::UTF16ToUTF8(new_contents)).empty());
+    } else if (sender == new_profile_->field()) {
+      add_profile_->SetEnabled(!Trimmed(new_contents).empty());
     }
   }
 
@@ -2079,6 +2086,13 @@ class SettingsView : public views::View,
               Tr(u"Le titre entier reste dans l’infobulle."),
               ai::IsFeatureOn(prefs, spaces::kAiShortTitlesPref),
               SetsPref(spaces::kAiShortTitlesPref));
+
+    BuildProfiles();
+    profiles_row_ = OpensRow(
+        card, Tr(u"Profils"),
+        Tr(u"Des Spaces avec leurs propres connexions, historique, mots de "
+           u"passe et extensions."));
+    RebuildProfiles();
 
     card = AddCard(Group(page, Tr(u"Liens")));
     SwitchRow(card, Tr(u"Ouvrir les liens des autres apps dans Little Bro"),
@@ -3249,6 +3263,208 @@ class SettingsView : public views::View,
         look_.accent);
   }
 
+  // MARK: Profiles (space_profiles.h).
+
+  static std::string Trimmed(std::u16string_view text) {
+    return base::UTF16ToUTF8(
+        base::TrimWhitespace(text, base::TRIM_ALL));
+  }
+
+  void BuildProfiles() {
+    auto* group = Group(SubPage(Tr(u"Profils")));
+    profiles_card_ = AddCard(group);
+    auto add = std::make_unique<views::BoxLayoutView>();
+    add->SetOrientation(views::BoxLayout::Orientation::kHorizontal);
+    add->SetInsideBorderInsets(gfx::Insets::VH(10, 14));
+    add->SetBetweenChildSpacing(8);
+    add->SetCrossAxisAlignment(views::BoxLayout::CrossAxisAlignment::kCenter);
+    new_profile_ = add->AddChildView(std::make_unique<FieldBox>(
+        &look_, Tr(u"Nom du profil, par ex. Travail"), 13, kControlHeight,
+        /*chip=*/false, this));
+    add->SetFlexForView(new_profile_, 1);
+    add_profile_ = add->AddChildView(std::make_unique<PushButton>(
+        &look_, Tr(u"Créer"),
+        base::BindRepeating(&SettingsView::AddProfile, base::Unretained(this)),
+        PushButton::Style::kFilled));
+    add_profile_->SetEnabled(false);
+    profile_add_row_ = std::move(add);
+    Footnote(group,
+             Tr(u"Les Spaces d’un même profil partagent leurs connexions. Pour "
+                u"changer celui d’un Space, ouvrez son menu « ··· », puis "
+                u"Profil."));
+    // Not from the event of a row that goes.
+    for (const char* pref :
+         {spaces::kSpaceProfilesPref, spaces::kSpacesPref}) {
+      pref_change_registrar_.Add(
+          pref, base::BindRepeating(&SettingsView::RebuildProfilesSoon,
+                                    base::Unretained(this)));
+    }
+  }
+
+  void RebuildProfilesSoon() {
+    base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+        FROM_HERE, base::BindOnce(&SettingsView::RebuildProfiles,
+                                  weak_factory_.GetWeakPtr()));
+  }
+
+  // The common profile, the others with their Spaces, then the add row.
+  void RebuildProfiles() {
+    if (!controller_) {
+      return;
+    }
+    const std::vector<spaces::SpaceProfile> all = controller_->SpaceProfiles();
+    const std::vector<spaces::Space> spaces =
+        spaces::LoadSpaces(controller_->profile()->GetPrefs());
+    std::vector<std::u16string> rows = {base::UTF8ToUTF16(renamed_profile_)};
+    for (const spaces::SpaceProfile& each : all) {
+      rows.push_back(base::UTF8ToUTF16(each.id + "\n" + each.name));
+    }
+    for (const spaces::Space& space : spaces) {
+      rows.push_back(base::UTF8ToUTF16(space.name + "\n" + space.profile) +
+                     base::NumberToString16(space.hue));
+    }
+    // The Spaces change often (a pinned site…): not a word being typed.
+    if (rows == profile_rows_) {
+      return;
+    }
+    profile_rows_ = std::move(rows);
+    profiles_row_->SetCount(all.size());
+    std::unique_ptr<views::View> add_row =
+        profile_add_row_
+            ? std::move(profile_add_row_)
+            : profiles_card_->RemoveChildViewT(profile_added_row_.get());
+    profile_added_row_ = nullptr;
+    profile_name_ = nullptr;
+    profiles_card_->RemoveAllChildViews();
+    AddProfileRow({std::string(), base::UTF16ToUTF8(Tr(u"Commun"))}, spaces);
+    for (const spaces::SpaceProfile& each : all) {
+      AddProfileRow(each, spaces);
+    }
+    profile_added_row_ = profiles_card_->AddRow(std::move(add_row));
+    profiles_card_->PreferredSizeChanged();
+    if (profile_name_) {
+      profile_name_->field()->RequestFocus();
+      profile_name_->field()->SelectAll(false);
+    }
+  }
+
+  void AddProfileRow(const spaces::SpaceProfile& profile,
+                     const std::vector<spaces::Space>& spaces) {
+    auto row = std::make_unique<views::BoxLayoutView>();
+    row->SetOrientation(views::BoxLayout::Orientation::kHorizontal);
+    row->SetInsideBorderInsets(gfx::Insets::TLBR(9, 14, 9, 10));
+    row->SetBetweenChildSpacing(8);
+    row->SetCrossAxisAlignment(views::BoxLayout::CrossAxisAlignment::kCenter);
+    const std::u16string name = base::UTF8ToUTF16(profile.name);
+    auto* what = row->AddChildView(std::make_unique<views::BoxLayoutView>());
+    what->SetOrientation(views::BoxLayout::Orientation::kVertical);
+    what->SetBetweenChildSpacing(6);
+    what->SetCrossAxisAlignment(views::BoxLayout::CrossAxisAlignment::kStretch);
+    row->SetFlexForView(what, 1);
+    const bool renamed = !profile.id.empty() && profile.id == renamed_profile_;
+    if (renamed) {
+      profile_name_ = what->AddChildView(std::make_unique<FieldBox>(
+          &look_, Tr(u"Nom du profil"), 13, kControlHeight, /*chip=*/false,
+          this));
+      profile_name_->field()->SetText(name);
+    } else {
+      what->AddChildView(
+              std::make_unique<ToneLabel>(&look_, name, Font(13), Tone::kText))
+          ->SetElideBehavior(gfx::ELIDE_TAIL);
+    }
+    auto pills = std::make_unique<FlowView>(6, 6, kCardWidth - 14 - 10 - 64);
+    for (const spaces::Space& space : spaces) {
+      if (space.profile == profile.id) {
+        pills->AddChildView(std::make_unique<SpacePill>(
+            &look_, base::UTF8ToUTF16(space.name),
+            spaces::AccentColor(space.hue)));
+      }
+    }
+    if (pills->children().empty()) {
+      what->AddChildView(std::make_unique<ToneLabel>(
+          &look_, Tr(u"Aucun Space"), Font(12), Tone::kSecondary));
+    } else {
+      what->AddChildView(std::move(pills));
+    }
+    if (renamed) {
+      row->AddChildView(std::make_unique<PushButton>(
+          &look_, Tr(u"OK"),
+          base::BindRepeating(&SettingsView::EndProfileRename,
+                              base::Unretained(this))));
+    } else if (!profile.id.empty()) {
+      row->AddChildView(std::make_unique<IconButton>(
+          &look_, Icon::kPencil, 24, 13, 6, Tr(u"Renommer"),
+          base::BindRepeating(&SettingsView::StartProfileRename,
+                              base::Unretained(this), profile.id)));
+      auto* remove = row->AddChildView(std::make_unique<IconButton>(
+          &look_, Icon::kX, 24, 10, 6, Tr(u"Supprimer"),
+          views::Button::PressedCallback()));
+      remove->SetCallback(base::BindRepeating(&SettingsView::AskDeleteProfile,
+                                              base::Unretained(this), remove,
+                                              profile));
+    }
+    profiles_card_->AddRow(std::move(row));
+  }
+
+  void AddProfile() {
+    const std::string name = Trimmed(new_profile_->field()->GetText());
+    if (!controller_ || name.empty()) {
+      return;
+    }
+    new_profile_->field()->SetText(u"");
+    add_profile_->SetEnabled(false);
+    controller_->AddSpaceProfile(controller_->FreeProfileName(name));
+  }
+
+  void StartProfileRename(const std::string& id) {
+    renamed_profile_ = id;
+    RebuildProfilesSoon();
+  }
+
+  void EndProfileRename() {
+    if (!profile_name_ || !controller_) {
+      return;
+    }
+    const std::string name = Trimmed(profile_name_->field()->GetText());
+    const std::string id = std::exchange(renamed_profile_, std::string());
+    controller_->RenameSpaceProfile(id, name);
+    RebuildProfilesSoon();
+  }
+
+  // Asked first: what it holds cannot be found again.
+  void AskDeleteProfile(views::View* button,
+                        const spaces::SpaceProfile& profile) {
+    if (BroMenu::ClosedJustNow()) {
+      return;
+    }
+    BroMenu::ShowBelow(
+        button,
+        base::BindRepeating(
+            [](base::WeakPtr<SpacesController> controller,
+               const spaces::SpaceProfile& profile) {
+              BroMenu::Page page{.title = Tr(u"Supprimer ce profil ?")};
+              page.text = Tr(
+                  u"Ses connexions, son historique, ses mots de passe et ses "
+                  u"extensions sont effacés de ce Mac. Ses Spaces passent au "
+                  u"profil Commun, avec leurs onglets.");
+              page.items.push_back(
+                  {.text = Tr(u"Supprimer « $1 »",
+                              {base::UTF8ToUTF16(profile.name)}),
+                   .icon = Icon::kForget,
+                   .run = base::BindRepeating(
+                       [](base::WeakPtr<SpacesController> controller,
+                          const std::string& id) {
+                         if (controller) {
+                           controller->DeleteSpaceProfile(id);
+                         }
+                       },
+                       controller, profile.id)});
+              return page;
+            },
+            controller_, profile),
+        look_.accent);
+  }
+
   // MARK: Links from other apps.
 
   // The rules (site or app → Space), then the add row.
@@ -3430,6 +3646,17 @@ class SettingsView : public views::View,
   size_t pane_ = 0;
   std::vector<raw_ptr<ThemeChoice>> theme_choices_;
   raw_ptr<OpenRow> rules_row_ = nullptr;
+  // Onglets et liens › Profils: what its rows show, the one being renamed.
+  raw_ptr<OpenRow> profiles_row_ = nullptr;
+  raw_ptr<Card> profiles_card_ = nullptr;
+  std::vector<std::u16string> profile_rows_;
+  std::string renamed_profile_;
+  raw_ptr<FieldBox> profile_name_ = nullptr;
+  raw_ptr<FieldBox> new_profile_ = nullptr;
+  raw_ptr<PushButton> add_profile_ = nullptr;
+  // As the rules' add row.
+  std::unique_ptr<views::View> profile_add_row_;
+  raw_ptr<views::View> profile_added_row_ = nullptr;
   raw_ptr<OpenRow> engine_row_ = nullptr;
   raw_ptr<OpenRow> boosts_row_ = nullptr;
   raw_ptr<OpenRow> watches_row_ = nullptr;

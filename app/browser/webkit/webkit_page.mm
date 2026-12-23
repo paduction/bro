@@ -950,6 +950,7 @@ void WebKitPage::FloatVideo(bool floating) {
     return;
   }
   floating_ = floating;
+  floats_by_hand_ = false;
   if (floating) {
     views_->width = std::max(NSWidth(views_->web.frame), 1.);
     views_->container.coveredLeft = 0;
@@ -969,6 +970,11 @@ void WebKitPage::FloatVideo(bool floating) {
   }
   views_->container.floating = floating;
   // WebKitHosts lets go of it, or takes it back.
+  Changed().Notify();
+}
+
+void WebKitPage::SetFloatsByHand() {
+  floats_by_hand_ = floating_;
   Changed().Notify();
 }
 

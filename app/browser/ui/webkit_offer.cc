@@ -6,6 +6,7 @@
 #include "base/functional/bind.h"
 #include "base/no_destructor.h"
 #include "base/strings/utf_string_conversions.h"
+#include "bro/browser/profiles/space_profiles.h"
 #include "bro/browser/spaces/spaces_prefs.h"
 #include "bro/browser/ui/default_browser_card.h"
 #include "bro/browser/webkit/webkit_choices.h"
@@ -84,7 +85,7 @@ std::set<std::string>& Offered() {
 }
 
 PrefService* PrefsOf(content::WebContents* contents) {
-  return Profile::FromBrowserContext(contents->GetBrowserContext())
+  return profiles::BroProfileOf(contents)
       ->GetPrefs();
 }
 

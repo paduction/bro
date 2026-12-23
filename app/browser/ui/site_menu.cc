@@ -629,7 +629,7 @@ class Menu : public views::WidgetObserver {
     std::vector<std::pair<std::u16string, std::string>> sorted;
     ExtensionsToolbarViewModel* model = Extensions(browser_view_);
     const ToolbarActionsModel* actions =
-        ToolbarActionsModel::Get(controller_->profile());
+        ToolbarActionsModel::Get(controller_->active_profile());
     if (model && actions) {
       for (const ToolbarActionsModel::ActionId& id : actions->action_ids()) {
         if (ToolbarActionViewModel* action = model->GetActionModelForId(id)) {

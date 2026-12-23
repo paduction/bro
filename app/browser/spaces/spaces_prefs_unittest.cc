@@ -1,5 +1,6 @@
 #include "bro/browser/spaces/spaces_prefs.h"
 
+#include "bro/browser/spaces/favorites.h"
 #include "components/sync_preferences/testing_pref_service_syncable.h"
 #include "testing/gtest/include/gtest/gtest.h"
 
@@ -104,6 +105,92 @@ TEST(SpacesPrefsTest, NewSpacesShareSignIns) {
   ASSERT_EQ(spaces.size(), 2u);
   EXPECT_TRUE(spaces[1].partition.empty());
   EXPECT_TRUE(MakeNewSpace(spaces).partition.empty());
+}
+
+TEST(SpacesPrefsTest, ProfileOfSpace) {
+  sync_preferences::TestingPrefServiceSyncable prefs;
+  RegisterProfilePrefs(prefs.registry());
+  std::vector<Space> spaces(3);
+  spaces[0] = {.id = "perso", .name = "Perso", .hue = 295};
+  spaces[1] = {.id = "work", .name = "Travail", .hue = 259};
+  spaces[2] = {.id = "client", .name = "Client", .hue = 151};
+  SaveSpaces(&prefs, spaces);
+  // Nothing written for the common one: an older Bro's Spaces stay as they
+  // were.
+  for (const base::Value& space : prefs.GetList(kSpacesPref)) {
+    EXPECT_FALSE(space.GetDict().contains("profile"));
+  }
+  EXPECT_TRUE(LoadSpaceProfiles(&prefs).empty());
+
+  spaces[1].profile = "p1";
+  spaces[2].profile = "p1";
+  SaveSpaces(&prefs, spaces);
+  spaces = LoadSpaces(&prefs);
+  EXPECT_EQ(spaces[0].profile, "");
+  EXPECT_EQ(spaces[1].profile, "p1");
+  EXPECT_EQ(spaces[2].profile, "p1");
+
+  // Back to the common one: written, for the other Macs to follow.
+  spaces[1].profile.clear();
+  SaveSpaces(&prefs, spaces);
+  const std::string* written =
+      prefs.GetList(kSpacesPref)[1].GetDict().FindString("profile");
+  ASSERT_TRUE(written);
+  EXPECT_EQ(*written, "");
+}
+
+TEST(SpacesPrefsTest, SpaceProfiles) {
+  sync_preferences::TestingPrefServiceSyncable prefs;
+  RegisterProfilePrefs(prefs.registry());
+  SaveSpaceProfiles(&prefs, {{"p1", "Pro"}});
+  // One chosen on another Mac: known by its Space only, named after it.
+  std::vector<Space> spaces(2);
+  spaces[0] = {.id = "work", .name = "Travail", .hue = 259, .profile = "p1"};
+  spaces[1] = {.id = "client", .name = "Client", .hue = 151, .profile = "p2"};
+  SaveSpaces(&prefs, spaces);
+  const std::vector<SpaceProfile> all = LoadSpaceProfiles(&prefs);
+  ASSERT_EQ(all.size(), 2u);
+  EXPECT_EQ(all[0].name, "Pro");
+  EXPECT_EQ(all[1].id, "p2");
+  EXPECT_EQ(all[1].name, "Client");
+}
+
+// The id names a folder, and may come from another Mac.
+TEST(SpacesPrefsTest, OnlyPlainProfileIds) {
+  sync_preferences::TestingPrefServiceSyncable prefs;
+  RegisterProfilePrefs(prefs.registry());
+  for (const char* id : {"../../Default", "a/b", "é", "..", "a b"}) {
+    std::vector<Space> spaces(1);
+    spaces[0] = {.id = "work", .name = "Travail", .hue = 259, .profile = id};
+    SaveSpaces(&prefs, spaces);
+    SaveSpaceProfiles(&prefs, {{id, "Pro"}});
+    EXPECT_EQ(LoadSpaces(&prefs)[0].profile, "") << id;
+    EXPECT_TRUE(LoadSpaceProfiles(&prefs).empty()) << id;
+  }
+}
+
+TEST(SpacesPrefsTest, ProfileOfTab) {
+  sync_preferences::TestingPrefServiceSyncable prefs;
+  RegisterProfilePrefs(prefs.registry());
+  std::vector<Space> spaces(2);
+  spaces[0] = {.id = "perso", .name = "Perso", .hue = 295};
+  spaces[1] = {.id = "work", .name = "Travail", .hue = 259, .profile = "p1"};
+  SaveSpaces(&prefs, spaces);
+  std::vector<Favorite> favorites = {
+      MakeFavorite("A", "https://a.example/"),
+      MakeFavorite("B", "https://b.example/"),
+      MakeFavorite("C", "https://c.example/")};
+  favorites[1].space_id = SharedFavoritesOf("p1");
+  favorites[2].space_id = "work";
+  SaveFavorites(&prefs, favorites);
+
+  EXPECT_EQ(ProfileOfTab(&prefs, "perso", ""), "");
+  EXPECT_EQ(ProfileOfTab(&prefs, "work", ""), "p1");
+  EXPECT_EQ(ProfileOfTab(&prefs, "gone", ""), "");
+  // A favorite's tab: its list's profile, whatever Space it was opened from.
+  EXPECT_EQ(ProfileOfTab(&prefs, "work", favorites[0].id), "");
+  EXPECT_EQ(ProfileOfTab(&prefs, "perso", favorites[1].id), "p1");
+  EXPECT_EQ(ProfileOfTab(&prefs, "perso", favorites[2].id), "p1");
 }
 
 }  // namespace

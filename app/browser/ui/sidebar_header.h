@@ -14,6 +14,7 @@
 
 class BrowserView;
 class ExtensionsToolbarDesktop;
+class Profile;
 class ToolbarView;
 
 namespace tabs {
@@ -95,6 +96,8 @@ class SidebarHeader : public views::View, public views::ViewObserver {
   static constexpr int kFirstRowCenter = 23;
   // Chromium's extensions, wherever they are (null without a toolbar).
   ExtensionsToolbarDesktop* extensions() const;
+  // Those of `profile` instead (the shown Space's).
+  void ShowExtensionsOf(Profile* profile);
   // Runs when the toolbar's views come to Bro or leave it.
   void SetAdoptedCallback(base::RepeatingClosure callback) {
     adopted_callback_ = std::move(callback);

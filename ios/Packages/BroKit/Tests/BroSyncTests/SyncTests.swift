@@ -63,6 +63,43 @@ import Testing
     #expect(iphone.state.spaces[1].partition == "")
   }
 
+  /// The profile a Mac chose for a Space goes to every device, with the
+  /// favorites its Spaces share; "" (back to the common one) too.
+  @Test func aSpacesProfileGoesEverywhere() {
+    let cloud = FakeCloud()
+    var mac = Device("mac", state: .sample())
+    mac.join(cloud, at: .at(0))
+    var iphone = Device("iphone")
+    iphone.join(cloud, at: .at(1))
+    #expect(iphone.state.spaces[1].profile == nil)
+    #expect(iphone.state.spaces[1].favoritesScope == "")
+
+    mac.edit(at: .at(2)) {
+      $0.spaces[1].profile = "p1"
+      $0.favorites.append(Favorite(title: "Figma", url: "https://figma.com",
+                                   space: "profile:p1"))
+    }
+    mac.sync(cloud)
+    iphone.sync(cloud)
+    let travail = iphone.state.spaces[1]
+    #expect(travail.profile == "p1")
+    #expect(iphone.state.favorites.filter { $0.space == travail.favoritesScope }
+      .map(\.title) == ["Figma"])
+
+    // A change made on the iPhone leaves it.
+    iphone.edit(at: .at(3)) { $0.spaces[1].name = "Bureau" }
+    iphone.sync(cloud)
+    mac.sync(cloud)
+    #expect(mac.state.spaces[1].name == "Bureau")
+    #expect(mac.state.spaces[1].profile == "p1")
+
+    mac.edit(at: .at(4)) { $0.spaces[1].profile = "" }
+    mac.sync(cloud)
+    iphone.sync(cloud)
+    #expect(iphone.state.spaces[1].profile == "")
+    #expect(iphone.state.spaces[1].favoritesScope == "")
+  }
+
   /// Two devices offline change the same pinned site: one renames it, the
   /// other moves it into a folder. Both changes stay.
   @Test func twoChangesToOneElementBothStay() {

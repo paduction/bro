@@ -9,8 +9,10 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <string_view>
 
 #include "base/strings/string_number_conversions.h"
+#include "base/strings/string_util.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/uuid.h"
 #include "base/values.h"
@@ -33,6 +35,15 @@ constexpr int kNewSpaceHues[] = {151, 43, 79, 331, 223, 7};
 Space Make(std::string name, int hue) {
   return Space{base::Uuid::GenerateRandomV4().AsLowercaseString(),
                std::move(name), hue, {}};
+}
+
+// A profile's id names its folder, and may come from another Mac: only what
+// AddSpaceProfile() makes.
+bool IsProfileId(std::string_view id) {
+  return !id.empty() && id.size() <= 64 &&
+         std::ranges::all_of(id, [](char c) {
+           return base::IsAsciiLower(c) || base::IsAsciiDigit(c) || c == '-';
+         });
 }
 
 uint8_t ToSrgbByte(double linear) {
@@ -58,6 +69,8 @@ void RegisterProfilePrefs(user_prefs::PrefRegistrySyncable* registry) {
   registry->RegisterBooleanPref(kSpaceHuesSpacedPref, false);
   registry->RegisterBooleanPref(kSignInsSharedPref, false);
   registry->RegisterListPref(kPartitionsToMergePref);
+  registry->RegisterListPref(kSpaceProfilesPref);
+  registry->RegisterBooleanPref(kProfileMadePref, false);
   registry->RegisterBooleanPref(kExtensionsAllPinnedPref, false);
   registry->RegisterBooleanPref(kSidebarHiddenPref, false);
   registry->RegisterBooleanPref(kWebKitSitesPref, true);
@@ -114,6 +127,7 @@ std::vector<Space> LoadSpaces(PrefService* prefs) {
     const std::string* icon = dict->FindString("icon");
     const std::string* partition = dict->FindString("partition");
     const std::string* search = dict->FindString("search");
+    const std::string* profile = dict->FindString("profile");
     spaces.push_back({*id, *name, dict->FindInt("hue").value_or(kPersoHue),
                       PinnedTreeFromValue(dict->FindList("pinned")),
                       icon ? *icon : std::string(),
@@ -122,7 +136,9 @@ std::vector<Space> LoadSpaces(PrefService* prefs) {
                                  kTintSoft, kTintVivid),
                       search ? *search : std::string(),
                       dict->FindBool("own_favorites").value_or(false),
-                      dict->FindInt("theme").value_or(0)});
+                      dict->FindInt("theme").value_or(0),
+                      profile && IsProfileId(*profile) ? *profile
+                                                       : std::string()});
   }
   if (spaces.empty()) {
     // In the browser's language: they are the user's to rename.
@@ -186,20 +202,92 @@ int NearestSpaceHue(int hue) {
 
 void SaveSpaces(PrefService* prefs, const std::vector<Space>& spaces) {
   ScopedListPrefUpdate update(prefs, kSpacesPref);
+  // The Spaces that ever had a profile of their own: the sync then says that
+  // they are back in the common one. The others say nothing, so that a Bro
+  // just updated does not undo another Mac's choice.
+  std::vector<std::string> said;
+  for (const base::Value& item : *update) {
+    const base::DictValue* dict = item.GetIfDict();
+    const std::string* id = dict ? dict->FindString("id") : nullptr;
+    if (id && dict->FindString("profile")) {
+      said.push_back(*id);
+    }
+  }
   update->clear();
   for (const Space& space : spaces) {
-    update->Append(base::DictValue()
-                       .Set("id", space.id)
-                       .Set("name", space.name)
-                       .Set("hue", space.hue)
-                       .Set("icon", space.icon)
-                       .Set("partition", space.partition)
-                       .Set("intensity", space.intensity)
-                       .Set("search", space.search)
-                       .Set("own_favorites", space.own_favorites)
-                       .Set("theme", space.theme)
-                       .Set("pinned", PinnedTreeToValue(space.pinned)));
+    base::DictValue value;
+    value.Set("id", space.id);
+    value.Set("name", space.name);
+    value.Set("hue", space.hue);
+    value.Set("icon", space.icon);
+    value.Set("partition", space.partition);
+    value.Set("intensity", space.intensity);
+    value.Set("search", space.search);
+    value.Set("own_favorites", space.own_favorites);
+    value.Set("theme", space.theme);
+    if (!space.profile.empty() || std::ranges::contains(said, space.id)) {
+      value.Set("profile", space.profile);
+    }
+    value.Set("pinned", PinnedTreeToValue(space.pinned));
+    update->Append(std::move(value));
   }
+}
+
+std::vector<SpaceProfile> LoadSpaceProfiles(PrefService* prefs) {
+  std::vector<SpaceProfile> profiles;
+  for (const base::Value& item : prefs->GetList(kSpaceProfilesPref)) {
+    const base::DictValue* dict = item.GetIfDict();
+    const std::string* id = dict ? dict->FindString("id") : nullptr;
+    const std::string* name = dict ? dict->FindString("name") : nullptr;
+    if (id && IsProfileId(*id) && name) {
+      profiles.push_back({*id, *name});
+    }
+  }
+  // One made on another Mac comes with its Space: named after it here.
+  for (const Space& space : LoadSpaces(prefs)) {
+    if (!space.profile.empty() &&
+        !std::ranges::contains(profiles, space.profile, &SpaceProfile::id)) {
+      profiles.push_back({space.profile, space.name});
+    }
+  }
+  return profiles;
+}
+
+void SaveSpaceProfiles(PrefService* prefs,
+                       const std::vector<SpaceProfile>& profiles) {
+  ScopedListPrefUpdate update(prefs, kSpaceProfilesPref);
+  update->clear();
+  for (const SpaceProfile& profile : profiles) {
+    update->Append(base::DictValue()
+                       .Set("id", profile.id)
+                       .Set("name", profile.name));
+  }
+}
+
+std::string SharedFavoritesOf(const std::string& profile) {
+  return profile.empty() ? std::string() : "profile:" + profile;
+}
+
+std::string ProfileOfTab(PrefService* prefs,
+                         const std::string& space_id,
+                         const std::string& favorite_id) {
+  const std::vector<Space> spaces = LoadSpaces(prefs);
+  if (!favorite_id.empty()) {
+    for (const Favorite& favorite : LoadFavorites(prefs)) {
+      if (favorite.id != favorite_id) {
+        continue;
+      }
+      for (const Space& space : spaces) {
+        if (favorite.space_id == space.id ||
+            favorite.space_id == SharedFavoritesOf(space.profile)) {
+          return space.profile;
+        }
+      }
+      return std::string();
+    }
+  }
+  auto it = std::ranges::find(spaces, space_id, &Space::id);
+  return it != spaces.end() ? it->profile : std::string();
 }
 
 Space MakeNewSpace(const std::vector<Space>& existing) {

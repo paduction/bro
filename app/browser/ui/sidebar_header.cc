@@ -7,6 +7,8 @@
 #include "chrome/app/vector_icons/vector_icons.h"
 #include "chrome/browser/ui/tabs/vertical_tab_strip_state_controller.h"
 #include "chrome/browser/ui/color/chrome_color_id.h"
+#include "chrome/browser/ui/browser.h"
+#include "chrome/browser/ui/browser_window/public/browser_window_features.h"
 #include "chrome/browser/ui/views/frame/browser_view.h"
 #include "chrome/browser/ui/views/location_bar/location_bar_view.h"
 #include "chrome/browser/ui/views/omnibox/omnibox_view_views.h"
@@ -561,6 +563,27 @@ ExtensionsToolbarDesktop* SidebarHeader::extensions() const {
     }
   }
   return nullptr;
+}
+
+void SidebarHeader::ShowExtensionsOf(Profile* profile) {
+  auto adopted = std::ranges::find_if(adopted_, [](const Adopted& each) {
+    return views::IsViewClass<ExtensionsToolbarDesktop>(each.view.get());
+  });
+  // Gone and made again by the window, in the same place.
+  if (adopted != adopted_.end()) {
+    adopted->view = nullptr;
+  }
+  browser_view_->browser()->GetFeatures().SetExtensionsProfile(browser_view_,
+                                                               profile);
+  if (adopted == adopted_.end() || !toolbar_) {
+    return;
+  }
+  adopted->view = toolbar_->extensions_container();
+  adopted->view->SetVisible(true);
+  adopted->view->ClearProperty(views::kFlexBehaviorKey);
+  if (views::View* host = adopted->view->parent()) {
+    host->InvalidateLayout();
+  }
 }
 
 void SidebarHeader::UpdateToolbarInSidebarState() {

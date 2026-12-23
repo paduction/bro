@@ -15,6 +15,7 @@
 #include "base/task/sequenced_task_runner.h"
 #include "base/values.h"
 #include "bro/browser/boosts/boost_css.h"
+#include "bro/browser/profiles/space_profiles.h"
 #include "bro/browser/ui/boost_zap_script.h"
 #include "bro/browser/ui/bro_strings.h"
 #include "bro/browser/webkit/webkit_page.h"
@@ -138,7 +139,7 @@ void SiteBoost::Preview(const Boost& boost) {
 }
 
 Profile* SiteBoost::profile() const {
-  return Profile::FromBrowserContext(web_contents()->GetBrowserContext());
+  return profiles::BroProfileOf(web_contents());
 }
 
 std::optional<Boost> SiteBoost::BoostFor(const std::string& site) const {

@@ -36,6 +36,7 @@ class WebKitHosts {
 
  private:
   class Host;
+  class Away;
 
   void Update();
   void UpdateSoon();
@@ -45,6 +46,8 @@ class WebKitHosts {
   const raw_ptr<BrowserView> browser_view_;
   const raw_ptr<views::View> region_;
   std::vector<base::WeakPtr<Host>> hosts_;
+  // In the place of the pages whose video is in the mini player.
+  std::vector<base::WeakPtr<Away>> aways_;
   bool soon_ = false;
   std::vector<base::CallbackListSubscription> subscriptions_;
   base::WeakPtrFactory<WebKitHosts> weak_factory_{this};

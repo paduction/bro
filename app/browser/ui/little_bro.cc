@@ -22,7 +22,7 @@
 #include "bro/browser/shortcuts/shortcut_service.h"
 #include "bro/browser/spaces/archive.h"
 #include "bro/browser/spaces/link_rules.h"
-#include "bro/browser/spaces/space_partitions.h"
+#include "bro/browser/profiles/space_profiles.h"
 #include "bro/browser/spaces/spaces_prefs.h"
 #include "bro/browser/ui/bro_design_tokens.h"
 #include "bro/browser/ui/bro_icons.h"
@@ -929,15 +929,19 @@ class LittleBro : public views::WidgetDelegate,
     return &controller->active_space();
   }
 
-  // Its page, in the chosen Space's storage (its sign-ins), showing `url`.
+  // The chosen Space's profile.
+  std::string ProfileId() {
+    return spaces::ProfileOfTab(profile_->GetPrefs(), space_id_,
+                                std::string());
+  }
+
+  // Its page, in the chosen Space's profile (its sign-ins), showing `url`.
   // `url` by value: it may come from the page being replaced.
   void MakeContents(GURL url) {
-    const std::string partition =
-        spaces::PartitionOfSpace(profile_->GetPrefs(), space_id_);
-    scoped_refptr<content::SiteInstance> site =
-        spaces::SiteInstanceFor(profile_, partition, url);
+    const std::string page_profile_id = ProfileId();
+    Profile* page_profile = profiles::Get(profile_, page_profile_id);
     content::WebContents::CreateParams create_params(
-        profile_, site ? site : content::SiteInstance::CreateForURL(profile_, url));
+        page_profile, content::SiteInstance::CreateForURL(page_profile, url));
     create_params.initially_hidden = false;
     dialogs_.reset();
     if (view_) {
@@ -947,7 +951,7 @@ class LittleBro : public views::WidgetDelegate,
     contents_ = content::WebContents::Create(create_params);
     contents_->SetDelegate(this);
     Observe(contents_.get());
-    partition_ = partition;
+    page_profile_id_ = page_profile_id;
     view_->web_view()->SetWebContents(contents_.get());
     dialogs_ =
         std::make_unique<PageDialogs>(contents_.get(), view_->web_view());
@@ -1014,13 +1018,12 @@ class LittleBro : public views::WidgetDelegate,
                     spaces::AccentColor(space->hue));
   }
 
-  // Sends the page to Space `space_id` instead; opened again in its storage
-  // when it has its own sign-ins.
+  // Sends the page to Space `space_id` instead; opened again in its profile
+  // when it is of another.
   void ChooseSpace(const std::string& space_id) {
     space_id_ = space_id;
     UpdateSpace();
-    if (contents_ && spaces::PartitionOfSpace(profile_->GetPrefs(),
-                                              space_id_) != partition_) {
+    if (contents_ && ProfileId() != page_profile_id_) {
       const GURL url = contents_->GetVisibleURL();
       MakeContents(url);
     }
@@ -1146,7 +1149,7 @@ class LittleBro : public views::WidgetDelegate,
   base::WeakPtr<SpacesController> controller_;
   const raw_ptr<Profile> profile_;
   std::string space_id_;
-  std::string partition_;
+  std::string page_profile_id_;
   const ExternalLinkSource source_;
   std::unique_ptr<content::WebContents> contents_;
   std::unique_ptr<views::Widget> widget_;

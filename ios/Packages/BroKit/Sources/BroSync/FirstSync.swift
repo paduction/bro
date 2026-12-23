@@ -91,6 +91,7 @@ extension SyncReplica {
       let mine = renamed.spaces.first { $0.id == result.spaces[i].id }
       if result.spaces[i].intensity == nil { result.spaces[i].intensity = mine?.intensity }
       if result.spaces[i].theme == nil { result.spaces[i].theme = mine?.theme }
+      if result.spaces[i].profile == nil { result.spaces[i].profile = mine?.profile }
     }
     var known = Set(result.spaces.flatMap { [$0.id] + $0.pinned.allEntries.map(\.id) })
     for space in renamed.spaces {

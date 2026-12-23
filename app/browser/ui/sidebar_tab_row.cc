@@ -15,21 +15,16 @@
 #include "bro/browser/ui/bro_strings.h"
 #include "bro/browser/ui/forget_site.h"
 #include "bro/browser/ui/motion.h"
-#include "bro/browser/ui/resource_sampler.h"
 #include "bro/browser/ui/short_titles.h"
 #include "bro/browser/ui/sidebar_rows.h"
 #include "bro/browser/ui/site_icon.h"
 #include "bro/browser/ui/spaces_controller.h"
+#include "bro/browser/ui/video_pip.h"
 #include "cc/paint/paint_flags.h"
 #include "chrome/app/chrome_command_ids.h"
 #include "chrome/app/vector_icons/vector_icons.h"
-#include "chrome/browser/ui/performance_controls/tab_resource_usage_collector.h"
-#include "chrome/browser/ui/performance_controls/tab_resource_usage_tab_helper.h"
 #include "chrome/browser/ui/tab_ui_helper.h"
-#include "components/performance_manager/public/resource_attribution/page_context.h"
-#include "components/performance_manager/public/resource_attribution/queries.h"
-#include "components/performance_manager/public/resource_attribution/query_results.h"
-#include "components/vector_icons/vector_icons.h"
+#include "components/url_formatter/url_formatter.h"
 #include "content/public/browser/web_contents.h"
 #include "third_party/skia/include/core/SkPath.h"
 #include "ui/base/metadata/metadata_impl_macros.h"
@@ -63,7 +58,12 @@ constexpr int kFolderFaviconSize = 14;
 constexpr int kFolderFaviconInset = 25;
 constexpr int kGap = 8;
 constexpr int kCloseSize = 20;
-constexpr int kStateIconSize = 12;  // Speaker, split.
+constexpr int kStateIconSize = 12;  // Split.
+// The speaker, after the icon: a 14 px glyph in a button of 18.
+constexpr int kSoundSize = 18;
+// "/": the page is not the pinned link's any more.
+constexpr int kAwayWidth = 5;
+constexpr int kAwayGap = 6;
 // Split favicons: 14 px tiles, 2 px apart, in a frame with 2 px padding.
 constexpr int kSplitFaviconSize = 14;
 constexpr int kSplitPadding = 2;
@@ -88,8 +88,6 @@ ui::ImageModel Faded(const ui::ImageModel& icon) {
           icon.GetImage().AsImageSkia(), color_utils::HSL{-1, 0.2, -1}));
 }
 
-constexpr base::TimeDelta kCpuSampleInterval = base::Milliseconds(1500);
-
 // "Gmail — Inbox" → "Gmail": a split row joins short titles.
 // Room around the favicon (in its view) for the news dot.
 constexpr int kNewsPad = 5;
@@ -110,25 +108,111 @@ class FaviconView : public views::ImageView {
     }
   }
 
+  // The reduced sidebar has no room beside the icon: a speaker on its
+  // bottom right corner, as on the favorites.
+  void SetSpeaker(std::optional<Icon> speaker, SkColor color) {
+    if (speaker_ != speaker || speaker_color_ != color) {
+      speaker_ = speaker;
+      speaker_color_ = color;
+      SchedulePaint();
+    }
+  }
+
   void OnPaint(gfx::Canvas* canvas) override {
     const gfx::PointF dot(width() - kNewsPad - 1, kNewsPad + 1);
+    constexpr float kSpeaker = 6;
+    const gfx::PointF speaker(width() - kSpeaker, height() - kSpeaker);
     {
       gfx::ScopedCanvas scoped(canvas);
       if (news_) {
         ClipNewsDotGap(canvas, dot);
+      }
+      if (speaker_) {
+        canvas->sk_canvas()->clipPath(
+            SkPath::Circle(speaker.x(), speaker.y(), kSpeaker),
+            SkClipOp::kDifference, /*do_anti_alias=*/true);
       }
       views::ImageView::OnPaint(canvas);
     }
     if (news_) {
       PaintNewsDot(canvas, dot, IsDarkTheme(this));
     }
+    if (speaker_) {
+      PaintIcon(canvas, *speaker_,
+                gfx::RectF(speaker.x() - 5, speaker.y() - 5, 10, 10),
+                speaker_color_);
+    }
   }
 
  private:
   bool news_ = false;
+  std::optional<Icon> speaker_;
+  SkColor speaker_color_ = SK_ColorTRANSPARENT;
 };
 
 BEGIN_METADATA(FaviconView)
+END_METADATA
+
+// A small button of the row: its icon, on a tint under the pointer. With
+// `on_hover` (run when the pointer comes and goes), nothing shows before: the
+// way back to the pinned link, over the site's icon.
+class RowIconButton : public views::Button {
+  METADATA_HEADER(RowIconButton, views::Button)
+
+ public:
+  RowIconButton(PressedCallback callback,
+                Icon icon,
+                float icon_size,
+                base::RepeatingClosure on_hover = {})
+      : views::Button(std::move(callback)),
+        icon_(icon),
+        icon_size_(icon_size),
+        on_hover_(std::move(on_hover)) {}
+
+  void Set(Icon icon, const std::u16string& name) {
+    icon_ = icon;
+    SetTooltipText(name);
+    GetViewAccessibility().SetName(name);
+    SchedulePaint();
+  }
+  bool IsLit() const {
+    return GetState() == STATE_HOVERED || GetState() == STATE_PRESSED;
+  }
+
+  void StateChanged(ButtonState old_state) override {
+    views::Button::StateChanged(old_state);
+    if (on_hover_) {
+      on_hover_.Run();
+    }
+    SchedulePaint();
+  }
+
+  void PaintButtonContents(gfx::Canvas* canvas) override {
+    const bool dark = IsDarkTheme(this);
+    const gfx::RectF bounds(GetLocalBounds());
+    if (IsLit()) {
+      cc::PaintFlags flags;
+      flags.setAntiAlias(true);
+      flags.setColor(dark ? tokens::kHoverStrongDark
+                          : tokens::kHoverStrongLight);
+      canvas->DrawRoundRect(bounds, 5, flags);
+    } else if (on_hover_) {
+      return;
+    }
+    const gfx::PointF center = bounds.CenterPoint();
+    PaintIcon(canvas, icon_,
+              gfx::RectF(center.x() - icon_size_ / 2,
+                         center.y() - icon_size_ / 2, icon_size_, icon_size_),
+              dark ? tokens::kTextSecondaryDark : tokens::kTextSecondaryLight);
+  }
+
+ private:
+  Icon icon_;
+  const float icon_size_;
+  const base::RepeatingClosure on_hover_;
+};
+
+BEGIN_METADATA(RowIconButton)
 END_METADATA
 
 std::u16string ShortTitle(const std::u16string& title) {
@@ -196,6 +280,11 @@ enum Command {
   kCloseSplit,
   kNewWindow,
   kDuplicate,
+  kOpen,         // A pinned site that is not open.
+  kReturnToLink,
+  kUpdateLink,
+  kMiniPlayer,
+  kToggleSound,
   kFolderBase = 1000,  // kFolderBase + i: pin into / move to folder i.
   kScreenBase = 2000,  // kScreenBase + i: send to screen i + 1.
   kFullscreenBase = 3000,  // kFullscreenBase + i: full screen on screen i + 1.
@@ -228,6 +317,9 @@ SidebarTabRow::SidebarTabRow(SpacesController* controller, RowSpec spec)
       controller_(controller),
       spec_(std::move(spec)) {
   set_context_menu_controller(this);
+  // Still under the pointer when it goes on one of the row's buttons: the ×
+  // would otherwise go and come back as the pointer reaches it.
+  SetNotifyEnterExitOnChild(true);
   // The hover's background fades in and out.
   SetAnimateOnStateChange(true);
   SetAnimationDuration(base::Milliseconds(160));
@@ -274,13 +366,28 @@ SidebarTabRow::SidebarTabRow(SpacesController* controller, RowSpec spec)
   throbber_->SetVisible(false);
   throbber_->SetCanProcessEventsWithinSubtree(false);
 
-  metrics_ = AddChildView(std::make_unique<views::Label>());
-  metrics_->SetFontList(gfx::FontList().DeriveWithSizeDelta(-2));
-  metrics_->SetAutoColorReadabilityEnabled(false);
-  // Sits on translucent layers: no subpixel text.
-  metrics_->SetSubpixelRenderingEnabled(false);
-  metrics_->SetCanProcessEventsWithinSubtree(false);
-  metrics_->SetVisible(false);
+  if (!spec_.split && !spec_.entry_id.empty()) {
+    // Over the site's icon, whose place it takes under the pointer.
+    return_ = AddChildView(std::make_unique<RowIconButton>(
+        base::BindRepeating(&SidebarTabRow::PostCommand, base::Unretained(this),
+                            kReturnToLink),
+        Icon::kReturn, 14,
+        base::BindRepeating(&SidebarTabRow::ShowIcon,
+                            base::Unretained(this))));
+    static_cast<RowIconButton*>(return_.get())
+        ->Set(Icon::kReturn, Tr(u"Revenir au lien d’origine"));
+    return_->SetVisible(false);
+  }
+  sound_ = AddChildView(std::make_unique<RowIconButton>(
+      base::BindRepeating(&SidebarTabRow::PostCommand, base::Unretained(this),
+                          kToggleSound),
+      Icon::kVolume, 14));
+  sound_->SetVisible(false);
+  pip_ = AddChildView(std::make_unique<RowIconButton>(
+      base::BindRepeating(&SidebarTabRow::PostCommand, base::Unretained(this),
+                          kMiniPlayer),
+      Icon::kPip, 14));
+  pip_->SetVisible(false);
 }
 
 SidebarTabRow::~SidebarTabRow() = default;
@@ -299,6 +406,7 @@ void SidebarTabRow::Update(bool active, bool compact) {
   std::u16string title;
   title_url_ = GURL();
   state_ = {};
+  away_ = false;
   split_favicons_.clear();
   if (spec_.split) {
     // One row for the split: favicons side by side, short titles joined.
@@ -313,6 +421,7 @@ void SidebarTabRow::Update(bool active, bool compact) {
       state_.frozen &= member.frozen;
       state_.sleeping &= member.sleeping;
       state_.audible |= member.audible;
+      state_.muted |= member.muted;
       state_.news |= member.news;
     }
     title = base::JoinString(titles, u" · ");
@@ -350,6 +459,7 @@ void SidebarTabRow::Update(bool active, bool compact) {
       title = base::UTF8ToUTF16(entry->title);
       title_url_ = GURL();
     }
+    away_ = controller_->IsAwayFromLink(t, spec_.entry_id);
     dimmed_ = state_.frozen || state_.sleeping;
   } else if (const spaces::PinnedEntry* entry = spaces::FindEntry(
                  controller_->active_space().pinned, spec_.entry_id)) {
@@ -371,10 +481,32 @@ void SidebarTabRow::Update(bool active, bool compact) {
   }
   full_title_ = title;
   ShowTitle();
-  SetTooltipText(title);
+  std::u16string tooltip = title;
+  if (away_) {
+    if (const spaces::PinnedEntry* entry = spaces::FindEntry(
+            controller_->active_space().pinned, spec_.entry_id)) {
+      tooltip += u"\n" + Tr(u"Lien d’origine : $1",
+                            {url_formatter::FormatUrl(GURL(entry->url))});
+    }
+  }
+  SetTooltipText(tooltip);
   GetViewAccessibility().SetName(title);
-  favicon_->SetVisible(!favicon_->GetImageModel().IsEmpty() && !state_.loading);
-  static_cast<FaviconView*>(favicon_.get())->SetNews(state_.news);
+  if (return_) {
+    return_->SetVisible(away_ && !compact_);
+  }
+  ShowIcon();
+  auto* favicon_view = static_cast<FaviconView*>(favicon_.get());
+  favicon_view->SetNews(state_.news);
+  const Icon speaker = state_.muted ? Icon::kMute : Icon::kVolume;
+  const bool has_sound = state_.audible || state_.muted;
+  sound_->SetVisible(has_sound && !compact_);
+  static_cast<RowIconButton*>(sound_.get())
+      ->Set(speaker, state_.muted ? Tr(u"Remettre le son")
+                                  : Tr(u"Couper le son"));
+  favicon_view->SetSpeaker(
+      has_sound && compact_ && !spec_.split ? std::optional(speaker)
+                                            : std::nullopt,
+      spaces::AccentColor(controller_->active_space().hue));
   throbber_->SetVisible(state_.loading);
   if (state_.loading) {
     throbber_->Start();
@@ -389,11 +521,6 @@ void SidebarTabRow::Update(bool active, bool compact) {
                 : (dark ? tokens::kTextDark : tokens::kTextLight));
   }
   title_->SetVisible(!compact_ && !rename_field_);
-  if (GetColorProvider()) {
-    metrics_->SetEnabledColor(IsDarkTheme() ? tokens::kTextTertiaryDark
-                                            : tokens::kTextTertiaryLight);
-  }
-  UpdateMetricsText();
   UpdateCloseVisibility();
   InvalidateLayout();
   SchedulePaint();
@@ -405,8 +532,7 @@ void SidebarTabRow::ShowTitle() {
     return;
   }
   // As at rest (Layout()): not shorter while the row is hovered.
-  const int room =
-      width() - RowInset() - 8 - FaviconBounds().right() - kGap;
+  const int room = width() - RowInset() - 8 - TitleX();
   title_->SetText(ShortTitleFor(
       controller_->profile(),
       spec_.tab ? base::NumberToString(spec_.tab->raw_value())
@@ -450,6 +576,35 @@ gfx::Rect SidebarTabRow::FaviconBounds() const {
                    (height() - size) / 2, size, size);
 }
 
+int SidebarTabRow::TitleX() const {
+  int x = FaviconBounds().right();
+  if (away_) {
+    x += kAwayGap + kAwayWidth + kAwayGap - kGap;
+  }
+  // The speaker's glyph stands in the middle of its button.
+  if (state_.audible || state_.muted) {
+    x += kGap - 2 + kSoundSize - 4;
+  }
+  return x + kGap;
+}
+
+void SidebarTabRow::ShowIcon() {
+  // The arrow back to the pinned link takes its place under the pointer.
+  const bool returns = return_ && return_->GetVisible() &&
+                       static_cast<RowIconButton*>(return_.get())->IsLit();
+  favicon_->SetVisible(!favicon_->GetImageModel().IsEmpty() &&
+                       !state_.loading && !returns);
+  icon_hidden_ = returns;
+  SchedulePaint();
+}
+
+void SidebarTabRow::PostCommand(int command_id) {
+  // It may rebuild the list, this row and its button included.
+  base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+      FROM_HERE, base::BindOnce(&SidebarTabRow::ExecuteCommand,
+                                weak_factory_.GetWeakPtr(), command_id, 0));
+}
+
 void SidebarTabRow::Layout(PassKey) {
   const gfx::Rect favicon = FaviconBounds();
   // With room for the news dot (FaviconView), the icon centered.
@@ -465,16 +620,21 @@ void SidebarTabRow::Layout(PassKey) {
   close_->SetBounds(close_x, (height() - kCloseSize) / 2, kCloseSize,
                     kCloseSize);
   int title_right = close_->GetVisible() ? close_x - 4 : right - 8;
-  if (metrics_->GetVisible()) {
-    const int metrics_width = metrics_->GetPreferredSize().width();
-    metrics_->SetBounds(title_right - metrics_width, 0, metrics_width,
-                        height());
-    title_right = metrics_->x() - 6;
-  } else if (state_.audible || state_.frozen || state_.sleeping ||
-             spec_.split) {
+  if (pip_->GetVisible()) {
+    title_right = close_x - 2 - kCloseSize;
+    pip_->SetBounds(title_right, close_->y(), kCloseSize, kCloseSize);
+    title_right -= 4;
+  } else if (spec_.split && !close_->GetVisible()) {
     title_right -= kStateIconSize + 6;  // Room for its icon.
   }
-  const int title_x = favicon.right() + kGap;
+  if (return_) {
+    gfx::Rect over = favicon;
+    over.Outset(3);
+    return_->SetBoundsRect(over);
+  }
+  const int title_x = TitleX();
+  sound_->SetBounds(title_x - kGap + 2 - kSoundSize,
+                    (height() - kSoundSize) / 2, kSoundSize, kSoundSize);
   title_->SetBounds(title_x, 0, std::max(0, title_right - title_x), height());
   if (rename_field_) {
     rename_field_->SetBounds(title_x - 4, (height() - 22) / 2,
@@ -590,29 +750,35 @@ void SidebarTabRow::PaintButtonContents(gfx::Canvas* canvas) {
   if (drop_choice_) {
     return;
   }
-  // Speaker (audio) or split on the right, unless hovered:
-  // metrics and the close button take that place.
-  if (!compact_ && !hovered_ && !close_->GetVisible()) {
+  const bool dark = IsDarkTheme();
+  // The split's icon on the right, unless the close button takes that place.
+  if (spec_.split && !compact_ && !close_->GetVisible()) {
     const gfx::RectF icon(width() - RowInset() - 8 - kStateIconSize,
                           (height() - kStateIconSize) / 2.0f, kStateIconSize,
                           kStateIconSize);
-    const SkColor color =
-        IsDarkTheme() ? tokens::kTextTertiaryDark : tokens::kTextTertiaryLight;
-    if (spec_.split && !state_.audible) {
-      DrawSplitIcon(canvas, icon, split_grid_, color);
-    } else if (state_.audible) {
-      canvas->DrawImageInt(
-          ui::ImageModel::FromVectorIcon(vector_icons::kVolumeUpIcon, color,
-                                         kStateIconSize)
-              .Rasterize(GetColorProvider()),
-          icon.x(), icon.y());
-    }
+    DrawSplitIcon(canvas, icon, split_grid_,
+                  dark ? tokens::kTextTertiaryDark
+                       : tokens::kTextTertiaryLight);
+  }
+  // "/" after the icon: elsewhere than the pinned link (Arc's).
+  if (away_ && !compact_) {
+    cc::PaintFlags flags;
+    flags.setAntiAlias(true);
+    flags.setStyle(cc::PaintFlags::kStroke_Style);
+    flags.setStrokeWidth(1.5f);
+    flags.setStrokeCap(cc::PaintFlags::kRound_Cap);
+    flags.setColor(spaces::AccentColor(controller_->active_space().hue));
+    const float x = FaviconBounds().right() + kAwayGap;
+    const float y = height() / 2.0f;
+    canvas->DrawLine(gfx::PointF(x, y + 5.5f),
+                     gfx::PointF(x + kAwayWidth, y - 5.5f), flags);
   }
   if (spec_.split) {
     PaintSplitFavicons(canvas);
     return;
   }
-  if (favicon_->GetVisible() || throbber_->GetVisible() || letter_.empty()) {
+  if (favicon_->GetVisible() || throbber_->GetVisible() || icon_hidden_ ||
+      letter_.empty()) {
     return;
   }
   // No favicon in history yet: a letter tile, as in the design mockups.
@@ -724,118 +890,16 @@ void SidebarTabRow::OnMouseCaptureLost() {
 
 void SidebarTabRow::StateChanged(ButtonState old_state) {
   views::Button::StateChanged(old_state);
-  const bool hovered = GetState() == STATE_HOVERED;
+  // Pressed too: the × must not blink at each click.
+  const bool hovered =
+      GetState() == STATE_HOVERED || GetState() == STATE_PRESSED;
   if (hovered != hovered_) {
     hovered_ = hovered;
     // Not while dragged (the row went back to normal).
     AnimateIconHover(favicon_, hovered_, 1.18f, -8);
-    if (hovered_) {
-      StartMetrics();
-    } else {
-      StopMetrics();
-    }
   }
   UpdateCloseVisibility();
   SchedulePaint();
-}
-
-void SidebarTabRow::StartMetrics() {
-  if (!tab() || compact_) {
-    return;
-  }
-  // Fresh memory numbers; they come back through the tab strip model.
-  if (auto* collector = TabResourceUsageCollector::Get()) {
-    for (tabs::TabInterface* t : tabs()) {
-      collector->ImmediatelyRefreshMetrics(t->GetContents());
-    }
-  }
-  last_cpu_.reset();
-  cpu_percent_.reset();
-  if (!state_.sleeping && !state_.frozen) {
-    SampleCpu();
-    cpu_timer_.Start(FROM_HERE, kCpuSampleInterval, this,
-                     &SidebarTabRow::SampleCpu);
-  }
-  UpdateMetricsText();
-}
-
-void SidebarTabRow::StopMetrics() {
-  cpu_timer_.Stop();
-  UpdateMetricsText();
-}
-
-void SidebarTabRow::SampleCpu() {
-  // Every page of the row (two for a split) in one query.
-  resource_attribution::QueryBuilder query;
-  bool any = false;
-  for (tabs::TabInterface* t : tabs()) {
-    if (std::optional<resource_attribution::PageContext> page =
-            resource_attribution::PageContext::FromWebContents(
-                t->GetContents())) {
-      query.AddResourceContext(*page);
-      any = true;
-    }
-  }
-  if (!any) {
-    return;
-  }
-  query.AddResourceType(resource_attribution::ResourceType::kCPUTime)
-      .QueryOnce(base::BindOnce(
-          [](base::WeakPtr<SidebarTabRow> row,
-             const resource_attribution::QueryResultMap& results) {
-            base::TimeDelta cpu;
-            base::TimeTicks time;
-            for (const auto& [context, result] : results) {
-              if (result.cpu_time_result) {
-                cpu += result.cpu_time_result->cumulative_cpu;
-                time = std::max(
-                    time, result.cpu_time_result->metadata.measurement_time);
-              }
-            }
-            if (row && !time.is_null()) {
-              row->OnCpuSample(cpu, time);
-            }
-          },
-          weak_factory_.GetWeakPtr()));
-}
-
-void SidebarTabRow::OnCpuSample(base::TimeDelta cpu, base::TimeTicks time) {
-  if (last_cpu_ && time > last_cpu_time_) {
-    // Share of one core, as Activity Monitor shows it.
-    cpu_percent_ = static_cast<int>(
-        std::lround(100.0 * (cpu - *last_cpu_) / (time - last_cpu_time_)));
-  }
-  last_cpu_ = cpu;
-  last_cpu_time_ = time;
-  UpdateMetricsText();
-}
-
-void SidebarTabRow::UpdateMetricsText() {
-  const bool show = hovered_ && tab() && !compact_;
-  std::u16string text;
-  if (show) {
-    int64_t bytes = 0;
-    for (tabs::TabInterface* t : tabs()) {
-      if (auto* usage = TabResourceUsageTabHelper::From(t)) {
-        bytes += usage->GetMemoryUsage().InBytes();
-      }
-    }
-    if (state_.sleeping) {
-      text = Tr(u"En veille");  // Its memory is freed.
-    } else if (bytes > 0) {
-      text = FormatMemory(bytes);
-      if (state_.frozen) {
-        text = Tr(u"Gelé · $1", {text});
-      } else if (cpu_percent_) {
-        text += u" · " + base::NumberToString16(*cpu_percent_) + u" %";
-      }
-    }
-  }
-  if (metrics_->GetText() != text || metrics_->GetVisible() != !text.empty()) {
-    metrics_->SetText(text);
-    metrics_->SetVisible(!text.empty());
-    InvalidateLayout();
-  }
 }
 
 void SidebarTabRow::ShowContextMenuForViewImpl(
@@ -865,192 +929,250 @@ BroMenu::Item SidebarTabRow::CommandItem(int command_id,
   return item;
 }
 
+// The tab's menu, by what one comes for: on top, the four actions of every
+// day; then what the page itself is doing (its pinned link left, its video,
+// its sound), only when there is something to say; its place in the list;
+// where else to open it; and last, what takes it away.
 BroMenu::Page SidebarTabRow::MenuPage() {
   BroMenu::Page page;
   menu_folder_ids_.clear();
   tabs::TabInterface* t = tab();
   if (spec_.split) {
-    page.items.push_back(CommandItem(kUnsplit, Tr(u"Séparer"), Icon::kUnsplit,
-                                     shortcuts::ShortcutLabel(IDC_BRO_TOGGLE_SPLIT)));
+    page.actions.push_back(
+        CommandItem(kUnsplit, Tr(u"Séparer"), Icon::kUnsplit,
+                    shortcuts::ShortcutLabel(IDC_BRO_TOGGLE_SPLIT)));
     // Two pages only: 3 or 4 are placed by dragging.
     if (controller_->SplitTabsOf(t).size() == 2) {
-      page.items.push_back(
-          CommandItem(kReverseSplit, Tr(u"Inverser les pages"), Icon::kSplit));
+      page.actions.push_back(
+          CommandItem(kReverseSplit, Tr(u"Inverser"), Icon::kSwap));
       const bool stacked = controller_->IsSplitStacked(t);
-      page.items.push_back(CommandItem(
+      page.actions.push_back(CommandItem(
           kToggleSplitLayout, stacked ? Tr(u"Côte à côte") : Tr(u"Empiler"),
           stacked ? Icon::kSplit : Icon::kSplitH));
     }
-    page.items.push_back(CommandItem(
-        kNewWindow, Tr(u"Ouvrir dans une nouvelle fenêtre"), Icon::kNewWindow,
-        shortcuts::ShortcutLabel(IDC_BRO_MOVE_TO_NEW_WINDOW)));
-    AddFullscreen(page);
+    AddPlaying(page);
+    AddElsewhere(page);
     BroMenu::Item close =
         CommandItem(kCloseSplit, Tr(u"Fermer les pages"), Icon::kX);
     close.separator_before = true;
     page.items.push_back(std::move(close));
-    AddScreens(page);
     return page;
   }
 
-  // The mockup's tab menu.
+  const spaces::PinnedTree& pinned = controller_->active_space().pinned;
+  const spaces::PinnedEntry* entry =
+      spaces::FindEntry(pinned, spec_.entry_id);
+  BroMenu::Item rename =
+      CommandItem(kRename, Tr(u"Renommer…"), Icon::kPencil);
+  if (!t) {
+    page.actions.push_back(CommandItem(kOpen, Tr(u"Ouvrir"), Icon::kToTab));
+    rename.text = Tr(u"Renommer");
+    page.actions.push_back(rename);
+  }
+  page.actions.push_back(
+      entry ? CommandItem(kUnpin, Tr(u"Désépingler"), Icon::kUnpin)
+            : CommandItem(kPin, Tr(u"Épingler"), Icon::kPin,
+                          shortcuts::ShortcutLabel(IDC_BOOKMARK_THIS_TAB)));
   if (t) {
-    page.items.push_back(CommandItem(kSplitRight, Tr(u"Ouvrir en split à droite"),
-                                     Icon::kSplit,
-                                     shortcuts::ShortcutLabel(
-                                         IDC_BRO_TOGGLE_SPLIT)));
-    page.items.push_back(CommandItem(kSplitBelow, Tr(u"Ouvrir en split en bas"),
-                                     Icon::kSplitH));
-    page.items.push_back(CommandItem(
-        kNewWindow, Tr(u"Ouvrir dans une nouvelle fenêtre"), Icon::kNewWindow,
-        shortcuts::ShortcutLabel(IDC_BRO_MOVE_TO_NEW_WINDOW)));
-    AddFullscreen(page);
-    page.items.push_back(
-        state_.sleeping
-            ? CommandItem(kWake, Tr(u"Réveiller l’onglet"), Icon::kReload)
-            : CommandItem(kSleep, Tr(u"Geler l’onglet"), Icon::kMoon));
+    page.actions.push_back(
+        CommandItem(kAddFavorite, Tr(u"Favori"), Icon::kStar));
+    page.actions.push_back(
+        CommandItem(kDuplicate, Tr(u"Dupliquer"), Icon::kDuplicate));
+    page.actions.push_back(
+        CommandItem(kSplitRight, Tr(u"Split"), Icon::kSplit,
+                    shortcuts::ShortcutLabel(IDC_BRO_TOGGLE_SPLIT)));
   }
 
-  // Pinned sites, folders, favorites.
-  const spaces::PinnedTree& pinned = controller_->active_space().pinned;
+  if (t && entry && away_) {
+    BroMenu::Item back = CommandItem(
+        kReturnToLink, Tr(u"Revenir au lien d’origine"), Icon::kReturn);
+    back.section = Tr(u"Lien épinglé");
+    page.items.push_back(std::move(back));
+    page.items.push_back(
+        CommandItem(kUpdateLink, Tr(u"Mettre à jour le lien"), Icon::kLink));
+  }
+  AddPlaying(page);
+
+  // Its place in the list.
+  const size_t first_place = page.items.size();
+  if (t) {
+    page.items.push_back(rename);
+  }
   // Every folder, nested ones named by their path ("Lecture › Romans").
   std::vector<std::pair<std::string, std::u16string>> folders;
   auto add_folders = [&](auto& self, const spaces::PinnedTree& entries,
                          const std::u16string& prefix) -> void {
-    for (const spaces::PinnedEntry& entry : entries) {
-      if (!entry.is_folder()) {
+    for (const spaces::PinnedEntry& folder : entries) {
+      if (!folder.is_folder()) {
         continue;
       }
-      const std::u16string label = prefix + base::UTF8ToUTF16(entry.title);
-      folders.emplace_back(entry.id, label);
-      menu_folder_ids_.push_back(entry.id);
-      self(self, entry.children, label + u" › ");
+      const std::u16string label = prefix + base::UTF8ToUTF16(folder.title);
+      folders.emplace_back(folder.id, label);
+      menu_folder_ids_.push_back(folder.id);
+      self(self, folder.children, label + u" › ");
     }
   };
   add_folders(add_folders, pinned, u"");
-  auto folders_page = [&](std::u16string title) {
-    return base::BindRepeating(
-        [](base::WeakPtr<SidebarTabRow> row, std::u16string title,
-           std::vector<std::pair<std::string, std::u16string>> folders) {
-          BroMenu::Page page{.title = std::move(title)};
-          for (size_t i = 0; row && i < folders.size(); ++i) {
-            page.items.push_back(row->CommandItem(
-                kFolderBase + static_cast<int>(i), folders[i].second,
-                Icon::kFolder));
-          }
-          return page;
-        },
-        weak_factory_.GetWeakPtr(), std::move(title), folders);
-  };
-  const size_t first_pin_item = page.items.size();
-  if (spaces::FindEntry(pinned, spec_.entry_id)) {
-    page.items.push_back(CommandItem(kRename, Tr(u"Renommer…"), Icon::kPencil));
-    page.items.push_back(CommandItem(kUnpin, Tr(u"Désépingler"), Icon::kPin));
-    if (spec_.indent > 0) {
-      page.items.push_back(
-          CommandItem(kMoveToRoot, Tr(u"Sortir du dossier"), Icon::kFolder));
-    }
-    if (!folders.empty()) {
-      page.items.push_back({.text = Tr(u"Déplacer vers"),
-                            .icon = Icon::kFolder,
-                            .trailing = u"›",
-                            .page = folders_page(Tr(u"Déplacer vers"))});
-    }
-  } else if (t) {
-    if (!spec_.split) {
-      page.items.push_back(
-          CommandItem(kRename, Tr(u"Renommer…"), Icon::kPencil));
-    }
-    page.items.push_back(CommandItem(kPin, Tr(u"Épingler"), Icon::kPin));
-    if (!folders.empty()) {
-      page.items.push_back({.text = Tr(u"Épingler dans"),
-                            .icon = Icon::kFolder,
-                            .trailing = u"›",
-                            .page = folders_page(Tr(u"Épingler dans"))});
-    }
-  }
-  if (t && !spec_.split) {
+  const bool in_folder = entry && spec_.indent > 0;
+  if (!folders.empty()) {
+    const std::u16string title =
+        entry ? Tr(u"Déplacer vers") : Tr(u"Épingler dans");
     page.items.push_back(
-        CommandItem(kDuplicate, Tr(u"Dupliquer"), Icon::kPlus));
+        {.text = title,
+         .icon = Icon::kFolder,
+         .trailing = u"›",
+         .page = base::BindRepeating(
+             [](base::WeakPtr<SidebarTabRow> row, std::u16string title,
+                std::vector<std::pair<std::string, std::u16string>> folders,
+                bool in_folder) {
+               BroMenu::Page page{.title = std::move(title)};
+               for (size_t i = 0; row && i < folders.size(); ++i) {
+                 page.items.push_back(row->CommandItem(
+                     kFolderBase + static_cast<int>(i), folders[i].second,
+                     Icon::kFolder));
+               }
+               if (row && in_folder) {
+                 BroMenu::Item out = row->CommandItem(
+                     kMoveToRoot, Tr(u"Sortir du dossier"), Icon::kBack);
+                 out.separator_before = true;
+                 page.items.push_back(std::move(out));
+               }
+               return page;
+             },
+             weak_factory_.GetWeakPtr(), title, folders, in_folder)});
   }
-  if (t) {
+  if (first_place > 0 && first_place < page.items.size()) {
+    page.items[first_place].separator_before = true;
+  }
+  if (!t) {
+    return page;
+  }
+
+  AddElsewhere(page);
+  if (state_.sleeping) {
     page.items.push_back(
-        CommandItem(kAddFavorite, Tr(u"Ajouter aux favoris"), Icon::kStar));
-    // iCloud sync: the page opens on the iPhone.
-    if (sync::BroSyncService* sync =
-            sync::BroSyncService::ForProfile(controller_->profile())) {
-      for (const sync::BroSyncService::RemoteDevice& device :
-           sync->OtherDevices()) {
-        if (!device.is_iphone) {
-          continue;
-        }
-        page.items.push_back(
-            {.text = Tr(u"Envoyer à $1", {device.name}),
-             .icon = Icon::kNewWindow,
-             .run = base::BindRepeating(
-                 [](Profile* profile, tabs::TabHandle handle,
-                    const std::string& device_id) {
-                   tabs::TabInterface* tab = handle.Get();
-                   sync::BroSyncService* sync =
-                       sync::BroSyncService::ForProfile(profile);
-                   if (tab && sync) {
-                     sync->SendTab(
-                         device_id,
-                         tab->GetContents()->GetLastCommittedURL().spec(),
-                         tab->GetContents()->GetTitle());
-                   }
-                 },
-                 controller_->profile(), t->GetHandle(), device.id)});
-      }
-    }
+        CommandItem(kWake, Tr(u"Réveiller l’onglet"), Icon::kReload));
+  } else if (controller_->CanSleep(t)) {  // Not the page in sight.
+    page.items.push_back(
+        CommandItem(kSleep, Tr(u"Geler l’onglet"), Icon::kMoon));
   }
-  if (first_pin_item > 0 && first_pin_item < page.items.size()) {
-    page.items[first_pin_item].separator_before = true;
+
+  // "Oublier ce site" (forget_site.h), after a word of what it does.
+  const GURL url = t->GetContents()->GetLastCommittedURL();
+  const size_t first_end = page.items.size();
+  if (const std::string domain = ForgetSiteDomain(url); !domain.empty()) {
+    page.items.push_back(
+        {.text = Tr(u"Oublier ce site"),
+         .icon = Icon::kForget,
+         .trailing = u"›",
+         .page = base::BindRepeating(
+             [](base::WeakPtr<SpacesController> controller, GURL url,
+                std::u16string domain) {
+               BroMenu::Page page{
+                   .title = Tr(u"Oublier $1", {domain}),
+                   .text = Tr(u"Ses onglets se ferment, et ses cookies, ses "
+                              u"données, son cache et son historique sont "
+                              u"effacés, dans tous les Spaces. Vous y serez "
+                              u"déconnecté.")};
+               page.items.push_back(
+                   {.text = Tr(u"Oublier $1", {domain}),
+                    .icon = Icon::kForget,
+                    .run = base::BindRepeating(
+                        [](base::WeakPtr<SpacesController> controller,
+                           GURL url) {
+                          if (controller) {
+                            controller->ForgetSite(url);
+                          }
+                        },
+                        controller, url)});
+               return page;
+             },
+             controller_->GetWeakPtr(), url, base::UTF8ToUTF16(domain))});
   }
-  if (t) {
-    // "Oublier ce site" (forget_site.h), after a word of what it does.
-    const GURL url = t->GetContents()->GetLastCommittedURL();
-    bool forget_added = false;
-    if (const std::string domain = ForgetSiteDomain(url); !domain.empty()) {
-      BroMenu::Item forget{
-          .text = Tr(u"Oublier ce site"),
-          .icon = Icon::kForget,
-          .page = base::BindRepeating(
-              [](base::WeakPtr<SpacesController> controller, GURL url,
-                 std::u16string domain) {
-                BroMenu::Page page{
-                    .title = Tr(u"Oublier $1", {domain}),
-                    .text = Tr(u"Ses onglets se ferment, et ses cookies, ses "
-                               u"données, son cache et son historique sont "
-                               u"effacés, dans tous les Spaces. Vous y serez "
-                               u"déconnecté.")};
-                page.items.push_back(
-                    {.text = Tr(u"Oublier $1", {domain}),
-                     .icon = Icon::kForget,
-                     .run = base::BindRepeating(
-                         [](base::WeakPtr<SpacesController> controller,
-                            GURL url) {
-                           if (controller) {
-                             controller->ForgetSite(url);
-                           }
-                         },
-                         controller, url)});
-                return page;
-              },
-              controller_->GetWeakPtr(), url, base::UTF8ToUTF16(domain))};
-      forget.separator_before = true;
-      page.items.push_back(std::move(forget));
-      forget_added = true;
-    }
-    BroMenu::Item close =
-        CommandItem(kCloseTab, Tr(u"Fermer l’onglet"), Icon::kX,
-                    shortcuts::ShortcutLabel(IDC_CLOSE_TAB));
-    // With "Oublier ce site", in its group.
-    close.separator_before = !forget_added;
-    page.items.push_back(std::move(close));
-    AddScreens(page);
-  }
+  page.items.push_back(CommandItem(kCloseTab, Tr(u"Fermer l’onglet"), Icon::kX,
+                                   shortcuts::ShortcutLabel(IDC_CLOSE_TAB)));
+  page.items[first_end].separator_before = true;
   return page;
+}
+
+void SidebarTabRow::AddPlaying(BroMenu::Page& page) {
+  const size_t first = page.items.size();
+  if (VideoPip* video = Video()) {
+    page.items.push_back(CommandItem(
+        kMiniPlayer,
+        video->IsInMiniPlayer() ? Tr(u"Remettre la vidéo dans la page")
+                                : Tr(u"Mini lecteur"),
+        Icon::kPip, shortcuts::ShortcutLabel(IDC_BRO_MINI_PLAYER)));
+  }
+  if (state_.audible || state_.muted) {
+    page.items.push_back(
+        CommandItem(kToggleSound,
+                    state_.muted ? Tr(u"Remettre le son")
+                                 : Tr(u"Couper le son"),
+                    state_.muted ? Icon::kVolume : Icon::kMute));
+  }
+  if (first > 0 && first < page.items.size()) {
+    page.items[first].separator_before = true;
+  }
+}
+
+void SidebarTabRow::AddElsewhere(BroMenu::Page& page) {
+  // The iPhone first: one gesture, used away from the desk.
+  const size_t first = page.items.size();
+  tabs::TabInterface* t = tab();
+  sync::BroSyncService* sync =
+      spec_.split ? nullptr
+                  : sync::BroSyncService::ForProfile(controller_->profile());
+  if (sync) {
+    // iCloud sync: the page opens on the iPhone.
+    for (const sync::BroSyncService::RemoteDevice& device :
+         sync->OtherDevices()) {
+      if (!device.is_iphone) {
+        continue;
+      }
+      page.items.push_back(
+          {.text = Tr(u"Envoyer à $1", {device.name}),
+           .icon = Icon::kPhone,
+           .run = base::BindRepeating(
+               [](Profile* profile, tabs::TabHandle handle,
+                  const std::string& device_id) {
+                 tabs::TabInterface* tab = handle.Get();
+                 sync::BroSyncService* sync =
+                     sync::BroSyncService::ForProfile(profile);
+                 if (tab && sync) {
+                   sync->SendTab(
+                       device_id,
+                       tab->GetContents()->GetLastCommittedURL().spec(),
+                       tab->GetContents()->GetTitle());
+                 }
+               },
+               controller_->profile(), t->GetHandle(), device.id)});
+    }
+  }
+  page.items.push_back(
+      {.text = Tr(u"Ouvrir ailleurs"),
+       .icon = Icon::kNewWindow,
+       .trailing = u"›",
+       .page = base::BindRepeating(
+           [](base::WeakPtr<SidebarTabRow> row) {
+             BroMenu::Page page{.title = Tr(u"Ouvrir ailleurs")};
+             if (!row) {
+               return page;
+             }
+             page.items.push_back(row->CommandItem(
+                 kNewWindow, Tr(u"Dans une nouvelle fenêtre"),
+                 Icon::kNewWindow,
+                 shortcuts::ShortcutLabel(IDC_BRO_MOVE_TO_NEW_WINDOW)));
+             if (!row->spec_.split) {
+               page.items.push_back(row->CommandItem(
+                   kSplitBelow, Tr(u"En split, en bas"), Icon::kSplitH));
+             }
+             row->AddFullscreen(page);
+             row->AddScreens(page);
+             return page;
+           },
+           weak_factory_.GetWeakPtr())});
+  page.items[first].separator_before = first > 0;
 }
 
 void SidebarTabRow::AddFullscreen(BroMenu::Page& page) {
@@ -1141,7 +1263,11 @@ void SidebarTabRow::ExecuteCommand(int command_id, int event_flags) {
   tabs::TabInterface* t = tab();
   // A tab of another window (every window lists them all): it comes here
   // first, then the command applies to it, here.
-  if (t && command_id != kCloseTab && SpacesController::OwnerOf(t) &&
+  const bool in_place = command_id == kCloseTab || command_id == kMiniPlayer ||
+                        command_id == kToggleSound ||
+                        command_id == kReturnToLink ||
+                        command_id == kUpdateLink;
+  if (t && !in_place && SpacesController::OwnerOf(t) &&
       SpacesController::OwnerOf(t) != controller_.get()) {
     controller_->BringHere(t);
   }
@@ -1198,6 +1324,29 @@ void SidebarTabRow::ExecuteCommand(int command_id, int event_flags) {
         controller_->AddFavorite(t);
       }
       break;
+    case kOpen:
+      controller_->OpenEntry(spec_.entry_id);
+      break;
+    case kReturnToLink:
+      controller_->ReturnToLink(spec_.entry_id);
+      break;
+    case kUpdateLink:
+      controller_->UpdateLink(spec_.entry_id);
+      break;
+    case kMiniPlayer:
+      if (VideoPip* video = Video()) {
+        video->Toggle();
+      }
+      break;
+    case kToggleSound: {
+      // A split's pages together. Telling the list may delete this row.
+      SpacesController* controller = controller_;
+      const bool mute = !state_.muted;
+      for (tabs::TabInterface* page : tabs()) {
+        controller->SetMuted(page, mute);
+      }
+      break;
+    }
     case kSplitRight:
     case kSplitBelow:
       controller_->OpenInSplit(t, command_id == kSplitBelow);
@@ -1308,20 +1457,38 @@ bool SidebarTabRow::IsDarkTheme() const {
       GetColorProvider()->GetColor(ui::kColorWindowBackground));
 }
 
+VideoPip* SidebarTabRow::Video() const {
+  for (tabs::TabInterface* t : tabs()) {
+    if (VideoPip* video = VideoPip::For(t->GetContents());
+        video->IsAvailable()) {
+      return video;
+    }
+  }
+  return nullptr;
+}
+
 void SidebarTabRow::UpdateCloseVisibility() {
-  // On hover only, with the metrics (mockup), the active row included; and
-  // on a pinned site that is not open (−).
+  // On hover only (mockup), the active row included; and on a pinned site
+  // that is not open (−).
   const bool visible =
-      !compact_ && (tab() || !spec_.entry_id.empty()) &&
-      (GetState() == STATE_HOVERED || close_->GetState() == STATE_HOVERED);
-  if (close_->GetVisible() != visible) {
+      !compact_ && hovered_ && (tab() || !spec_.entry_id.empty());
+  // Its video, beside it.
+  VideoPip* video = visible ? Video() : nullptr;
+  if (video) {
+    static_cast<RowIconButton*>(pip_.get())
+        ->Set(Icon::kPip, video->IsInMiniPlayer()
+                              ? Tr(u"Remettre la vidéo dans la page")
+                              : Tr(u"Mini lecteur"));
+  }
+  if (close_->GetVisible() != visible || pip_->GetVisible() != !!video) {
     close_->SetVisible(visible);
+    pip_->SetVisible(!!video);
     InvalidateLayout();
   }
 }
 
 void SidebarTabRow::FetchFavicon(const std::string& url) {
-  FetchSiteIcon(controller_->profile(), GURL(url),
+  FetchSiteIcon(controller_->active_profile(), GURL(url),
                 base::BindOnce(&SidebarTabRow::OnFaviconFetched,
                                base::Unretained(this)),
                 &favicon_tracker_);

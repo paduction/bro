@@ -20,7 +20,8 @@ class View;
 namespace bro {
 
 // The mockup's popover menu (BroWindow.dc.html, `ctx`): 256 px wide, rows of
-// 28 px with a line icon and a shortcut, accent-tinted hover, sub-pages with
+// 28 px with a line icon and a shortcut, under a line of tiles for the main
+// actions, accent-tinted hover, sub-pages with
 // a back row and a grid of choices (colors, icons), and the drawn screen
 // picker. One menu at a time; it closes when it loses focus or with Esc.
 class BroMenu {
@@ -57,6 +58,8 @@ class BroMenu {
     base::RepeatingCallback<void(size_t to)> move;
     bool enabled = true;
     bool separator_before = false;
+    // An action's tile (Page::actions): the current choice.
+    bool selected = false;
     // A small title above the row, which starts a group ("Hier").
     std::u16string section;
   };
@@ -124,6 +127,9 @@ class BroMenu {
     std::u16string title;
     // A paragraph under the title (confirmations).
     std::u16string text;
+    // On top, side by side: the actions one reaches for most, each its
+    // icon; its name, and `trailing`, at the end of the line when pointed at.
+    std::vector<Item> actions;
     std::vector<Item> items;
     std::vector<Cell> cells;
     std::optional<TintPad> tint;

@@ -9,6 +9,8 @@ source_set("focus") {
     "focus_session.h",
   ]
   deps = [
+    "//bro/browser/profiles",
+    "//chrome/browser/profiles:profile",
     "//base",
     "//bro/browser/ui:strings",
     "//chrome/browser/notifications",

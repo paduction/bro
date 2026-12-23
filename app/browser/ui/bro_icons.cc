@@ -284,6 +284,23 @@ std::vector<Shape> ShapesOf(Icon icon) {
     case Icon::kImage:
       return {R(2, 3, 12, 10, 1.6f), C(5.6f, 6.4f, 1),
               P("M2.4 11.4 5.9 8.6 8.2 10.4 10.8 7.8 13.8 10.6")};
+    case Icon::kPerson:
+      return {C(8, 5.2f, 2.6f), P("M2.9 13.4a5.1 4.6 0 0 1 10.2 0")};
+    case Icon::kDuplicate:
+      return {R(5.5f, 5.5f, 8, 8, 1.8f),
+              P("M3.6 10.5c-.6 0-1.1-.5-1.1-1.1V4.3c0-1 .8-1.8 1.8-1.8h5.1c.6 "
+                "0 1.1.5 1.1 1.1")};
+    case Icon::kUnpin:
+      return {P("M6 2.5h4l-.6 4.2 2.1 2.1H4.5l2.1-2.1zM8 8.8v4.7"),
+              P("M2.8 2.8l10.4 10.4")};
+    case Icon::kReturn:
+      return {P("M5.8 3.5 2.7 6.6l3.1 3.1"),
+              P("M3 6.6h6.9a3.2 3.2 0 0 1 0 6.4H7.2")};
+    case Icon::kPhone:
+      return {R(4.5f, 1.8f, 7, 12.4f, 1.8f), P("M7.3 12h1.4")};
+    case Icon::kSwap:
+      return {P("M3 5.5h9.5M10 3l2.5 2.5L10 8"),
+              P("M13 10.5H3.5M6 8l-2.5 2.5L6 13")};
   }
 }
 

@@ -30,6 +30,8 @@ source_set("webkit") {
     "//components/zoom",
   ]
   deps = [
+    "//bro/browser/profiles",
+    "//chrome/browser/profiles:profile",
     "//base",
     "//bro/browser/spaces:partitions",
     "//bro/browser/spaces:prefs",

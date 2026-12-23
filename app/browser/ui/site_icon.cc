@@ -20,6 +20,7 @@
 #include "base/strings/strcat.h"
 #include "base/strings/string_util.h"
 #include "base/task/thread_pool.h"
+#include "bro/browser/profiles/space_profiles.h"
 #include "chrome/browser/favicon/favicon_service_factory.h"
 #include "chrome/browser/profiles/profile.h"
 #include "components/favicon/core/favicon_service.h"
@@ -303,12 +304,21 @@ ui::ImageModel StableSiteIcon(Profile* profile,
   return ui::ImageModel();
 }
 
-void FetchSiteIcon(Profile* profile,
-                   const GURL& url,
-                   base::OnceCallback<void(ui::ImageModel)> done,
-                   base::CancelableTaskTracker* tracker) {
-  favicon::FaviconService* service = FaviconServiceFactory::GetForProfile(
-      profile, ServiceAccessType::EXPLICIT_ACCESS);
+namespace {
+
+// In the first of `profiles` that knows the site.
+void FetchSiteIconIn(std::vector<base::WeakPtr<Profile>> profiles,
+                     const GURL& url,
+                     base::OnceCallback<void(ui::ImageModel)> done,
+                     base::CancelableTaskTracker* tracker) {
+  favicon::FaviconService* service = nullptr;
+  while (!service && !profiles.empty()) {
+    if (profiles.front()) {
+      service = FaviconServiceFactory::GetForProfile(
+          profiles.front().get(), ServiceAccessType::EXPLICIT_ACCESS);
+    }
+    profiles.erase(profiles.begin());
+  }
   if (!service || !url.is_valid()) {
     std::move(done).Run(ui::ImageModel());
     return;
@@ -320,14 +330,17 @@ void FetchSiteIcon(Profile* profile,
        favicon_base::IconType::kWebManifestIcon},
       2 * kFaviconSize, /*fallback_to_host=*/true,
       base::BindOnce(
-          [](base::OnceCallback<void(ui::ImageModel)> done,
+          // `tracker` cancels this when it goes.
+          [](std::vector<base::WeakPtr<Profile>> others, const GURL& url,
+             base::OnceCallback<void(ui::ImageModel)> done,
+             base::CancelableTaskTracker* tracker,
              const favicon_base::FaviconRawBitmapResult& result) {
             SkBitmap bitmap;
             if (result.is_valid()) {
               bitmap = gfx::PNGCodec::Decode(*result.bitmap_data);
             }
             if (bitmap.isNull() || bitmap.width() <= 0) {
-              std::move(done).Run(ui::ImageModel());
+              FetchSiteIconIn(std::move(others), url, std::move(done), tracker);
               return;
             }
             // At the scale that makes it a 16 px favicon.
@@ -336,8 +349,25 @@ void FetchSiteIcon(Profile* profile,
             std::move(done).Run(ui::ImageModel::FromImageSkia(
                 gfx::ImageSkia(gfx::ImageSkiaRep(bitmap, scale))));
           },
-          std::move(done)),
+          std::move(profiles), url, std::move(done),
+          base::Unretained(tracker)),
       tracker);
+}
+
+}  // namespace
+
+void FetchSiteIcon(Profile* profile,
+                   const GURL& url,
+                   base::OnceCallback<void(ui::ImageModel)> done,
+                   base::CancelableTaskTracker* tracker) {
+  // A site whose icon only another Space's profile knows has it too.
+  std::vector<base::WeakPtr<Profile>> all = {profile->GetWeakPtr()};
+  for (Profile* other : profiles::Loaded(profiles::WindowProfileOf(profile))) {
+    if (other != profile) {
+      all.push_back(other->GetWeakPtr());
+    }
+  }
+  FetchSiteIconIn(std::move(all), url, std::move(done), tracker);
 }
 
 ui::ImageModel LargeSiteIcon(Profile* profile,

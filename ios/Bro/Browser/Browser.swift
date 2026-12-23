@@ -193,6 +193,13 @@ final class Browser {
 
   var current: Tab? { shownTab(in: activeSpaceID) }
 
+  /// The screen to show: the Tabs view when there is no page (nothing opened
+  /// yet, the last tab closed), never an empty one. Not under the tour: it
+  /// covers everything, for VoiceOver too.
+  var shownScreen: Screen {
+    screen == .browse && current == nil && !showOnboarding ? .tabs : screen
+  }
+
   func shownTab(in spaceID: String) -> Tab? {
     guard let id = shown[spaceID] else { return nil }
     return tabs.first { $0.id == id }
@@ -216,8 +223,8 @@ final class Browser {
 
   /// The favorites a Space shows: its own, or the shared ones.
   func favorites(in spaceID: String) -> [Favorite] {
-    let own = spaces.first { $0.id == spaceID }?.ownFavorites ?? false
-    return favorites.filter { $0.space == (own ? spaceID : "") }
+    let scope = spaces.first { $0.id == spaceID }?.favoritesScope ?? ""
+    return favorites.filter { $0.space == scope }
   }
 
   /// A Space's pages in the bar's order: its open favorites, its pinned
@@ -457,7 +464,9 @@ final class Browser {
 
   func addFavorite(_ tab: Tab) {
     guard tab.record.favorite == nil else { return }
-    let favorite = Favorite(title: tab.title, url: tab.record.url)
+    // In the list its Space shows.
+    let scope = spaces.first { $0.id == tab.record.space }?.favoritesScope ?? ""
+    let favorite = Favorite(title: tab.title, url: tab.record.url, space: scope)
     favorites.append(favorite)
     if let entry = tab.record.pinned {
       unpin(entry: entry)

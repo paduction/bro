@@ -18,6 +18,7 @@
 #include "ui/views/view.h"
 
 class BrowserView;
+class Profile;
 class ToolbarView;
 
 namespace tabs {
@@ -200,6 +201,9 @@ class SidebarView : public views::View,
   // Development aid: see --bro-drag-test.
   void RunDragTest(std::string test);
 
+  // The extensions of the shown Space's profile, in the row and the page bar.
+  void ShowExtensionsOfSpace();
+  void RunProfileTest(const std::string& step);
   void Refresh();
   void CloseLibrary();
   // The pages' bars (page_bar.h), when the toolbar's views come or go.
@@ -267,6 +271,8 @@ class SidebarView : public views::View,
   raw_ptr<views::View> bottom_right_ = nullptr;
   raw_ptr<views::View> extensions_toggle_ = nullptr;
   std::unique_ptr<ExtensionsPinner> extensions_pinner_;
+  // The extensions row shows this profile's: the shown Space's.
+  raw_ptr<Profile> extensions_profile_ = nullptr;
   // The filter: every open tab, rather than the sections.
   bool open_only_ = false;
   // Identity of the rows in `list_`, to update them in place when possible.

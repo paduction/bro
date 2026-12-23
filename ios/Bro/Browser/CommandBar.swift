@@ -167,13 +167,16 @@ struct CommandBar: View {
   private var actions: some View {
     ScrollView(.horizontal) {
       HStack(spacing: 8) {
-        chip(String(localized: "Geler les onglets inactifs")) {
-          browser.search = nil
-          browser.freezeInactive()
-        }
-        chip(String(localized: "Nettoyer les onglets du jour")) {
-          browser.search = nil
-          browser.clean(browser.activeSpaceID)
+        // Nothing to freeze or clear before the first page.
+        if !browser.tabs.isEmpty {
+          chip(String(localized: "Geler les onglets inactifs")) {
+            browser.search = nil
+            browser.freezeInactive()
+          }
+          chip(String(localized: "Nettoyer les onglets du jour")) {
+            browser.search = nil
+            browser.clean(browser.activeSpaceID)
+          }
         }
         chip(String(localized: "Afficher les onglets")) {
           browser.search = nil

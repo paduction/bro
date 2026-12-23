@@ -7,6 +7,7 @@
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/timer/timer.h"
+#include "bro/browser/shortcuts/shortcut_service.h"
 #include "bro/browser/spaces/spaces_prefs.h"
 #include "bro/browser/ui/bro_design_tokens.h"
 #include "bro/browser/ui/bro_icons.h"
@@ -21,6 +22,7 @@
 #include "bro/browser/ui/spaces_controller.h"
 #include "bro/browser/ui/split_page_strip.h"
 #include "bro/browser/ui/vector_icons/vector_icons.h"
+#include "bro/browser/ui/video_pip.h"
 #include "bro/browser/webkit/webkit_page.h"
 #include "cc/paint/paint_flags.h"
 #include "chrome/app/chrome_command_ids.h"
@@ -537,6 +539,18 @@ PageBar::PageBar(BrowserView* browser_view, views::WebView* contents_view)
                           IDC_DEV_TOOLS_TOGGLE),
       Icon::kCode, Tr(u"Outils de développement")));
 
+  // Only while the page has a video.
+  pip_ = AddChildView(std::make_unique<BarButton>(
+      base::BindRepeating(
+          [](PageBar* bar) {
+            if (content::WebContents* contents =
+                    bar->contents_view_->web_contents()) {
+              VideoPip::For(contents)->Toggle();
+            }
+          },
+          unretained),
+      Icon::kPip, Tr(u"Mini lecteur")));
+  pip_->SetVisible(false);
   extensions_host_ = AddChildView(std::make_unique<ExtensionsHost>());
   site_ = AddChildView(std::make_unique<BarButton>(
       base::BindRepeating(&PageBar::ShowSiteSettings, unretained),
@@ -687,7 +701,8 @@ void PageBar::Layout(PassKey) {
   }
   int right = width() - kEdge;
   unsplit_->SetVisible(in_split_ && width() >= kWideSplitPage);
-  for (views::View* button : {remove_.get(), unsplit_.get(), site_.get()}) {
+  for (views::View* button :
+       {remove_.get(), unsplit_.get(), site_.get(), pip_.get()}) {
     if (button->GetVisible()) {
       right -= kButtonSize;
       button->SetBounds(right, y, kButtonSize, kButtonSize);
@@ -815,6 +830,12 @@ void PageBar::Refresh() {
   content::WebContents* contents = contents_view_->web_contents();
   if (contents != web_contents()) {
     Observe(contents);
+    video_subscription_ = {};
+  }
+  VideoPip* video = contents ? VideoPip::For(contents) : nullptr;
+  if (video && !video_subscription_) {
+    video_subscription_ = video->RegisterOnChanged(
+        base::BindRepeating(&PageBar::Refresh, base::Unretained(this)));
   }
   const Mode mode = WantedMode();
   const bool bar = mode == Mode::kBar;
@@ -843,6 +864,16 @@ void PageBar::Refresh() {
   }
   address_->SetVisible(bar);
   site_->SetVisible(bar);
+  pip_->SetVisible(bar && video && video->IsAvailable());
+  if (pip_->GetVisible()) {
+    const bool in_mini_player = video->IsInMiniPlayer();
+    auto* pip = static_cast<BarButton*>(pip_.get());
+    pip->SetOn(in_mini_player);
+    const std::u16string keys = shortcuts::ShortcutLabel(IDC_BRO_MINI_PLAYER);
+    pip->SetName((in_mini_player ? Tr(u"Remettre la vidéo dans la page")
+                                 : Tr(u"Mini lecteur")) +
+                 (keys.empty() ? u"" : u"  " + keys));
+  }
   remove_->SetVisible(bar && in_split_);
   unsplit_->SetVisible(bar && in_split_ && width() >= kWideSplitPage);
 

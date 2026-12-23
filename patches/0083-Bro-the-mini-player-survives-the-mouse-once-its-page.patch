@@ -1,0 +1,75 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Bro <contact@browith.me>
+Date: Wed, 23 Dec 2026 02:40:22 +0100
+Subject: [PATCH] Bro: the mini player survives the mouse once its page has
+ left
+
+Its window outlives its page for a moment (full screen, tab closed): a mouse event then read a null page.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/chrome/browser/ui/views/overlay/video_overlay_window_views.cc b/chrome/browser/ui/views/overlay/video_overlay_window_views.cc
+index 1c580523494ef..fa5641522b5ec 100644
+--- a/chrome/browser/ui/views/overlay/video_overlay_window_views.cc
++++ b/chrome/browser/ui/views/overlay/video_overlay_window_views.cc
+@@ -180,10 +180,12 @@ gfx::ImageSkia GetCorrectColorTypeImage(const SkBitmap& bitmap) {
+ VideoOverlayWindowViews::WindowQuadrant GetCurrentWindowQuadrant(
+     const gfx::Rect window_bounds,
+     content::PictureInPictureWindowController* controller) {
++  // Bro: no page any more while the window closes.
++  content::WebContents* contents = controller->GetWebContents();
+   const gfx::Rect work_area =
+-      display::Screen::Get()
+-          ->GetDisplayNearestWindow(
+-              controller->GetWebContents()->GetTopLevelNativeWindow())
++      (contents ? display::Screen::Get()->GetDisplayNearestWindow(
++                      contents->GetTopLevelNativeWindow())
++                : display::Screen::Get()->GetDisplayMatching(window_bounds))
+           .work_area();
+   const gfx::Point window_center = window_bounds.CenterPoint();
+ 
+@@ -750,6 +752,11 @@ void VideoOverlayWindowViews::BroTestClick(gfx::Point point, bool hover) {
+ }
+ 
+ void VideoOverlayWindowViews::OnMouseEvent(ui::MouseEvent* event) {
++  // Bro: its page left (the video went full screen, its tab closed) and this
++  // window is about to go: the mouse still finds it, nothing answers.
++  if (!GetController()->GetWebContents()) {
++    return;
++  }
+   switch (event->type()) {
+       // Only show the media controls when the mouse is hovering over the
+       // window.
+@@ -1052,6 +1059,10 @@ void VideoOverlayWindowViews::OnAutoPipSettingOverlayViewHidden() {
+ }
+ 
+ gfx::Rect VideoOverlayWindowViews::GetWorkAreaForWindow() const {
++  // Bro: hidden, and its page gone.
++  if (!(native_widget() && IsVisible()) && !GetController()->GetWebContents()) {
++    return display::Screen::Get()->GetPrimaryDisplay().work_area();
++  }
+   return display::Screen::Get()
+       ->GetDisplayNearestWindow(
+           native_widget() && IsVisible()
+@@ -2828,6 +2839,9 @@ gfx::Rect VideoOverlayWindowViews::GetToggleMuteButtonBounds() {
+ 
+ bool VideoOverlayWindowViews::HasHighMediaEngagement(
+     const url::Origin& origin) const {
++  if (!GetController()->GetWebContents()) {
++    return false;
++  }
+   MediaEngagementService* service =
+       MediaEngagementService::Get(Profile::FromBrowserContext(
+           GetController()->GetWebContents()->GetBrowserContext()));
+@@ -2844,8 +2858,10 @@ bool VideoOverlayWindowViews::IsTrustedForMediaPlayback() const {
+     return true;
+   }
+ 
++  // Bro: null once its page left (timers and animations still run).
++  content::WebContents* contents = GetController()->GetWebContents();
+   content::MediaSession* media_session =
+-      content::MediaSession::GetIfExists(GetController()->GetWebContents());
++      contents ? content::MediaSession::GetIfExists(contents) : nullptr;
+   if (!media_session) {
+     return false;
+   }

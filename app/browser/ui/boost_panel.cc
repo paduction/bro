@@ -17,6 +17,7 @@
 #include "base/task/sequenced_task_runner.h"
 #include "bro/browser/boosts/boost_css.h"
 #include "bro/browser/boosts/boost_rules.h"
+#include "bro/browser/profiles/space_profiles.h"
 #include "bro/browser/spaces/spaces_prefs.h"
 #include "bro/browser/ui/bro_design_tokens.h"
 #include "bro/browser/ui/bro_icons.h"
@@ -686,7 +687,7 @@ class Panel : public views::WidgetObserver,
       : content::WebContentsObserver(contents),
         browser_view_(browser_view),
         controller_(controller->GetWeakPtr()),
-        profile_(Profile::FromBrowserContext(contents->GetBrowserContext())
+        profile_(profiles::BroProfileOf(contents)
                      ->GetWeakPtr()),
         site_(std::move(site)),
         boost_(SiteBoost::Of(profile_.get(), site_)),

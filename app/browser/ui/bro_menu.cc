@@ -60,6 +60,9 @@ constexpr int kRowRadius = 6;
 constexpr int kCellHeight = 40;
 constexpr int kCellGap = 4;
 constexpr int kColumns = 5;
+// The main actions: icons alone, the first over the rows' icons.
+constexpr int kActionWidth = 32;
+constexpr int kActionHeight = 28;
 // Popover background: oklch(0.985 0.003 260), dark 0.27. Opaque: the
 // mockup's 0.97 relies on a backdrop blur that a popup window doesn't have.
 constexpr SkColor kPopLight = SkColorSetRGB(0xF9, 0xFA, 0xFB);
@@ -279,6 +282,148 @@ class ItemRow : public RowButton {
 
 BEGIN_METADATA(ItemRow)
 END_METADATA
+
+class ActionButton;
+
+// The main actions: their icons on the left, and on the right the name of the
+// one under the pointer (or focused with the keyboard, or else in force).
+class ActionLine : public views::View {
+  METADATA_HEADER(ActionLine, views::View)
+
+ public:
+  explicit ActionLine(const Theme& theme) : theme_(theme) {
+    SetPreferredSize(gfx::Size(kWidth - 2 * kPadding, kActionHeight));
+  }
+
+  // The action pointed at, if any.
+  const ActionButton* Pointed() const;
+
+  void Layout(PassKey) override {
+    int x = 0;
+    for (views::View* child : children()) {
+      child->SetBounds(x, 0, kActionWidth, kActionHeight);
+      x += kActionWidth;
+    }
+  }
+  void OnPaint(gfx::Canvas* canvas) override;
+
+ private:
+  const Theme theme_;
+};
+
+BEGIN_METADATA(ActionLine)
+END_METADATA
+
+// One of them: its icon, in the accent when pointed at.
+class ActionButton : public views::Button {
+  METADATA_HEADER(ActionButton, views::Button)
+
+ public:
+  ActionButton(PressedCallback callback,
+               const BroMenu::Item& item,
+               const Theme& theme)
+      : views::Button(std::move(callback)), item_(item), theme_(theme) {
+    SetEnabled(item.enabled);
+    GetViewAccessibility().SetName(item.text);
+    SetFocusBehavior(FocusBehavior::ALWAYS);
+    SetInstallFocusRingOnFocus(false);
+  }
+
+  const BroMenu::Item& item() const { return item_; }
+  bool hovered() const {
+    return GetState() == STATE_HOVERED || GetState() == STATE_PRESSED;
+  }
+
+  void PaintButtonContents(gfx::Canvas* canvas) override {
+    if (!item_.icon) {
+      return;
+    }
+    const auto* line = views::AsViewClass<ActionLine>(parent());
+    const bool lit = item_.selected || (line && line->Pointed() == this);
+    constexpr float kSize = 16;
+    PaintIcon(canvas, *item_.icon,
+              gfx::RectF((width() - kSize) / 2, (height() - kSize) / 2, kSize,
+                         kSize),
+              !GetEnabled() ? theme_.fg3()
+              : lit         ? theme_.accent
+                            : theme_.fg());
+  }
+
+  bool OnKeyPressed(const ui::KeyEvent& event) override {
+    // Left comes as the menu's accelerator.
+    if (event.key_code() == ui::VKEY_RIGHT) {
+      if (parent()->children().back() != this && GetFocusManager()) {
+        GetFocusManager()->AdvanceFocus(/*reverse=*/false);
+      }
+      return true;
+    }
+    return views::Button::OnKeyPressed(event);
+  }
+
+  void StateChanged(ButtonState old_state) override {
+    views::Button::StateChanged(old_state);
+    RepaintLine();
+  }
+  void OnFocus() override {
+    views::Button::OnFocus();
+    RepaintLine();
+  }
+  void OnBlur() override {
+    views::Button::OnBlur();
+    RepaintLine();
+  }
+
+ private:
+  void RepaintLine() {
+    if (parent()) {
+      parent()->SchedulePaint();
+    }
+  }
+
+  const BroMenu::Item item_;
+  const Theme theme_;
+};
+
+BEGIN_METADATA(ActionButton)
+END_METADATA
+
+const ActionButton* ActionLine::Pointed() const {
+  const ActionButton* focused = nullptr;
+  for (const views::View* child : children()) {
+    const auto* button = views::AsViewClass<ActionButton>(child);
+    if (!button || !button->GetEnabled()) {
+      continue;
+    }
+    if (button->hovered()) {
+      return button;
+    }
+    if (button->HasFocus()) {
+      focused = button;
+    }
+  }
+  return focused;
+}
+
+void ActionLine::OnPaint(gfx::Canvas* canvas) {
+  const ActionButton* named = Pointed();
+  for (const views::View* child : children()) {
+    const auto* button = views::AsViewClass<ActionButton>(child);
+    if (!named && button && button->item().selected) {
+      named = button;
+    }
+  }
+  if (!named) {
+    return;
+  }
+  const BroMenu::Item& item = named->item();
+  const int x = children().size() * kActionWidth + 4;
+  DrawText(canvas,
+           item.trailing.empty() ? item.text
+                                 : item.text + u"  " + item.trailing,
+           gfx::FontList(), theme_.fg2(),
+           gfx::Rect(x, 0, width() - x - 8, height()),
+           gfx::Canvas::TEXT_ALIGN_RIGHT);
+}
 
 // "‹ Couleur": back to the previous page.
 class BackRow : public RowButton {
@@ -1022,6 +1167,7 @@ class MenuContents : public views::View {
   void SetPage(const BroMenu::Page& page, bool can_go_back) {
     dragged_ = nullptr;
     movable_.clear();
+    actions_ = nullptr;
     RemoveAllChildViews();
     MenuHost& host = MenuHost::Get();
     if (!page.title.empty() && can_go_back) {
@@ -1059,12 +1205,32 @@ class MenuContents : public views::View {
       }
       width_ = std::clamp(needed, width_, 400);
     }
+    if (!page.actions.empty()) {
+      auto line = std::make_unique<ActionLine>(theme_);
+      for (const BroMenu::Item& item : page.actions) {
+        line->AddChildView(std::make_unique<ActionButton>(
+            item.page ? base::BindRepeating(&MenuHost::Push,
+                                            base::Unretained(&host), item.page)
+                      : base::BindRepeating(&MenuHost::Run,
+                                            base::Unretained(&host), item.run),
+            item, theme_));
+      }
+      actions_ = Add(std::move(line));
+      if (!page.items.empty()) {
+        Add(MakeSeparator());
+      }
+    }
+    // Under the main actions, already set apart.
+    const views::View* top = actions_ ? children().back() : nullptr;
     for (const BroMenu::Item& item : page.items) {
-      if (item.separator_before && !children().empty()) {
+      if (item.separator_before && !children().empty() &&
+          children().back() != top) {
         Add(MakeSeparator());
       }
       if (!item.section.empty()) {
-        Add(MakeSectionTitle(item.section, /*first=*/children().empty()));
+        Add(MakeSectionTitle(item.section, /*above=*/children().empty()           ? 6
+                                   : children().back() == top ? 1
+                                                              : 10));
       }
       views::Button::PressedCallback callback =
           item.page ? base::BindRepeating(&MenuHost::Push,
@@ -1121,7 +1287,7 @@ class MenuContents : public views::View {
       if (!children().empty()) {
         Add(MakeSeparator());
       }
-      Add(MakeSectionTitle(Tr(u"Envoyer vers"), /*first=*/true));
+      Add(MakeSectionTitle(Tr(u"Envoyer vers"), /*above=*/6));
       auto row = std::make_unique<views::View>();
       int height = 0;
       for (const BroMenu::Screen& screen : page.screens) {
@@ -1253,17 +1419,35 @@ class MenuContents : public views::View {
           pad->Turn(/*forward=*/false);
           return true;
         }
+        // Along the main actions.
+        if (views::View* tile = FocusedAction();
+            tile && tile != actions_->children().front()) {
+          GetFocusManager()->AdvanceFocus(/*reverse=*/true);
+          return true;
+        }
         MenuHost::Get().Pop();
         return true;
       case ui::VKEY_DOWN:
       case ui::VKEY_UP:
         if (views::FocusManager* focus = GetFocusManager()) {
+          // The main actions are one line: down leaves it.
+          if (FocusedAction() && accelerator.key_code() == ui::VKEY_DOWN) {
+            actions_->children().back()->RequestFocus();
+          }
           focus->AdvanceFocus(accelerator.key_code() == ui::VKEY_UP);
         }
         return true;
       default:
         return false;
     }
+  }
+
+  // The main action that has the focus, if any.
+  views::View* FocusedAction() {
+    views::View* focused =
+        GetFocusManager() ? GetFocusManager()->GetFocusedView() : nullptr;
+    return actions_ && focused && focused->parent() == actions_ ? focused
+                                                                : nullptr;
   }
 
   void FocusFirst() {
@@ -1319,7 +1503,7 @@ class MenuContents : public views::View {
 
   // A group's small title; a little more room above it after other rows.
   std::unique_ptr<views::View> MakeSectionTitle(const std::u16string& text,
-                                                bool first) {
+                                                int above) {
     auto title = std::make_unique<views::Label>(text);
     title->SetFontList(gfx::FontList().DeriveWithSizeDelta(-2).DeriveWithWeight(
         gfx::Font::Weight::SEMIBOLD));
@@ -1328,7 +1512,7 @@ class MenuContents : public views::View {
     title->SetSubpixelRenderingEnabled(false);
     title->SetHorizontalAlignment(gfx::ALIGN_LEFT);
     title->SetBorder(
-        views::CreateEmptyBorder(gfx::Insets::TLBR(first ? 6 : 10, 8, 2, 8)));
+        views::CreateEmptyBorder(gfx::Insets::TLBR(above, 8, 2, 8)));
     return title;
   }
 
@@ -1339,6 +1523,7 @@ class MenuContents : public views::View {
 
   const Theme theme_;
   int width_ = kWidth;
+  raw_ptr<views::View> actions_ = nullptr;
   raw_ptr<views::View> grid_ = nullptr;
   raw_ptr<views::View> screens_ = nullptr;
 };

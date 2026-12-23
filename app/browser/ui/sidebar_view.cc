@@ -19,6 +19,7 @@
 #include "base/strings/stringprintf.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/task/sequenced_task_runner.h"
+#include "bro/browser/profiles/space_profiles.h"
 #include "bro/browser/shortcuts/shortcut_service.h"
 #include "bro/browser/spaces/archive.h"
 #include "bro/browser/spaces/pinned_entries.h"
@@ -71,6 +72,7 @@
 #include "bro/browser/ui/update_checker.h"
 #include "bro/browser/ui/update_notice.h"
 #include "bro/browser/ui/vector_icons/vector_icons.h"
+#include "bro/browser/ui/video_pip.h"
 #include "bro/browser/ui/webkit_hosts.h"
 #include "cc/paint/paint_flags.h"
 #include "chrome/app/chrome_command_ids.h"
@@ -1060,10 +1062,14 @@ class SidebarView::SpaceTitle : public views::View {
     const size_t index = page == "icon"        ? 1
                          : page == "color"     ? 2
                          : page == "favorites" ? 4
-                         : page == "search"    ? 5
+                         : page == "profile" || page == "newprofile" ? 5
+                         : page == "search"    ? 6
                                                : root.items.size() - 1;
     if (index < root.items.size() && root.items[index].page) {
       BroMenu::OpenPage(root.items[index].page);
+      if (page == "newprofile") {
+        BroMenu::OpenPage(root.items[index].page.Run().items.back().page);
+      }
     }
   }
 
@@ -1197,6 +1203,11 @@ class SidebarView::SpaceTitle : public views::View {
                                 .icon = Icon::kStar,
                                 .trailing = u"›",
                                 .page = FavoritesPage(c, id)});
+          page.items.push_back(
+              {.text = Tr(u"Profil : $1", {ProfileName(*c, space->profile)}),
+               .icon = Icon::kPerson,
+               .trailing = u"›",
+               .page = ProfilePage(c, id)});
           if (c->SearchEngines().size() > 1) {
             page.items.push_back({.text = SearchLabel(*c, *space),
                                   .icon = Icon::kSearch,
@@ -1211,6 +1222,100 @@ class SidebarView::SpaceTitle : public views::View {
           return page;
         },
         controller, std::move(space_id), title);
+  }
+
+  static std::u16string ProfileName(const SpacesController& c,
+                                    const std::string& profile) {
+    for (const spaces::SpaceProfile& each : c.SpaceProfiles()) {
+      if (each.id == profile) {
+        return base::UTF8ToUTF16(each.name);
+      }
+    }
+    return Tr(u"Commun");
+  }
+
+  // The profile of the Space: the common one, or one with its own sign-ins
+  // (space_profiles.h).
+  static BroMenu::PageFactory ProfilePage(base::WeakPtr<SpacesController> c,
+                                          std::string id) {
+    return base::BindRepeating(
+        [](base::WeakPtr<SpacesController> c, std::string id) {
+          BroMenu::Page page{.title = Tr(u"Profil")};
+          const spaces::Space* space = c ? FindSpace(*c, id) : nullptr;
+          if (!space) {
+            return page;
+          }
+          page.text = Tr(u"Chaque profil a ses connexions, son historique, "
+                         u"ses mots de passe et ses extensions.");
+          std::vector<spaces::SpaceProfile> all = c->SpaceProfiles();
+          all.insert(all.begin(), {std::string(), base::UTF16ToUTF8(
+                                                      Tr(u"Commun"))});
+          for (const spaces::SpaceProfile& each : all) {
+            const bool current = each.id == space->profile;
+            BroMenu::Item item{.text = base::UTF8ToUTF16(each.name),
+                               .trailing = current ? u"✓" : u""};
+            if (current) {
+              item.run = base::DoNothing();  // Already.
+            } else {
+              item.page = ChangeProfilePage(c, id, each);
+            }
+            page.items.push_back(std::move(item));
+          }
+          // Named after the Space; Réglages renames it.
+          page.items.push_back(
+              {.text = Tr(u"Nouveau profil…"),
+               .icon = Icon::kPlus,
+               .page = ChangeProfilePage(
+                   c, id,
+                   {std::string(), c->FreeProfileName(space->name)},
+                   /*create=*/true),
+               .separator_before = true});
+          return page;
+        },
+        std::move(c), std::move(id));
+  }
+
+  // Asked first: the Space's pages open again, signed out.
+  static BroMenu::PageFactory ChangeProfilePage(
+      base::WeakPtr<SpacesController> c,
+      std::string id,
+      spaces::SpaceProfile profile,
+      bool create = false) {
+    return base::BindRepeating(
+        [](base::WeakPtr<SpacesController> c, std::string id,
+           spaces::SpaceProfile profile, bool create) {
+          BroMenu::Page page{
+              .title = create ? Tr(u"Nouveau profil") : Tr(u"Changer de profil")};
+          const spaces::Space* space = c ? FindSpace(*c, id) : nullptr;
+          if (!space) {
+            return page;
+          }
+          const std::u16string name = base::UTF8ToUTF16(profile.name);
+          page.text =
+              create
+                  ? Tr(u"« $1 » aura ses propres connexions. Ses onglets se "
+                       u"rouvrent : il faudra vous y reconnecter.",
+                       {base::UTF8ToUTF16(space->name)})
+                  : Tr(u"Les onglets de « $1 » se rouvrent avec les "
+                       u"connexions du profil « $2 ».",
+                       {base::UTF8ToUTF16(space->name), name});
+          page.items.push_back(
+              {.text = create ? Tr(u"Créer le profil « $1 »", {name})
+                              : Tr(u"Passer au profil « $1 »", {name}),
+               .icon = Icon::kPerson,
+               .run = base::BindRepeating(
+                   [](base::WeakPtr<SpacesController> c, std::string id,
+                      spaces::SpaceProfile profile, bool create) {
+                     if (c) {
+                       c->SetSpaceProfile(
+                           id, create ? c->AddSpaceProfile(profile.name)
+                                      : profile.id);
+                     }
+                   },
+                   c, id, profile, create)});
+          return page;
+        },
+        std::move(c), std::move(id), std::move(profile), create);
   }
 
   // "Recherche : Google": Bro's engine, the same in every Space.
@@ -1276,7 +1381,12 @@ class SidebarView::SpaceTitle : public views::View {
               c, id);
           const std::vector<std::string> replaced =
               c->SpacesWithOtherFavorites(id);
-          BroMenu::Item all{.text = Tr(u"Les mêmes dans tous les Spaces"),
+          // Shared by the Spaces of a profile.
+          const bool profiles = !c->SpaceProfiles().empty();
+          BroMenu::Item all{.text =
+                                profiles
+                                    ? Tr(u"Les mêmes dans tout le profil")
+                                    : Tr(u"Les mêmes dans tous les Spaces"),
                             .trailing = space->own_favorites ? u"" : u"✓"};
           if (!space->own_favorites) {
             all.run = base::DoNothing();  // Already.
@@ -1300,7 +1410,9 @@ class SidebarView::SpaceTitle : public views::View {
           // Shared here, but some Spaces keep their own: give them these.
           if (!space->own_favorites && !replaced.empty()) {
             page.items.push_back(
-                {.text = Tr(u"Mettre ces favoris dans tous les Spaces"),
+                {.text = profiles
+                             ? Tr(u"Mettre ces favoris dans tout le profil")
+                             : Tr(u"Mettre ces favoris dans tous les Spaces"),
                  .icon = Icon::kStar,
                  .trailing = u"›",
                  .page = ReplaceFavoritesPage(c, id, everywhere),
@@ -1327,9 +1439,14 @@ class SidebarView::SpaceTitle : public views::View {
           for (const std::string& name : c->SpacesWithOtherFavorites(id)) {
             names += (names.empty() ? u"" : u", ") + base::UTF8ToUTF16(name);
           }
-          page.text = Tr(u"Les favoris de $1 seront remplacés par ceux de ce "
-                         u"Space. Tous les Spaces auront ensuite les mêmes.",
-                         {names});
+          page.text =
+              c->SpaceProfiles().empty()
+                  ? Tr(u"Les favoris de $1 seront remplacés par ceux de ce "
+                       u"Space. Tous les Spaces auront ensuite les mêmes.",
+                       {names})
+                  : Tr(u"Les favoris de $1 seront remplacés par ceux de ce "
+                       u"Space.",
+                       {names});
           page.items.push_back({.text = Tr(u"Remplacer"),
                                 .icon = Icon::kStar,
                                 .run = replace});
@@ -2647,8 +2764,7 @@ SidebarView::SidebarView(
                   controller->ActiveTab()->GetContents();
               if (base::CommandLine::ForCurrentProcess()->HasSwitch(
                       "bro-pip-exclude-test")) {
-                SetAutoPipExcluded(Profile::FromBrowserContext(
-                                       contents->GetBrowserContext()),
+                SetAutoPipExcluded(profiles::BroProfileOf(contents),
                                    contents->GetLastCommittedURL(), true);
               }
               LOG(WARNING) << "Bro pip-leave-test: page "
@@ -2989,6 +3105,26 @@ SidebarView::SidebarView(
     }
   }
 
+  // Development aid: --bro-profile-test=STEPS, one step each 4 s from 8 s on:
+  // "new:I" (the Space I gets a new profile), "set:I:ID" (the profile ID; ""
+  // the common one), "space:I" (shown), "add" (a new Space), "delete" (the
+  // last profile), "close" (the shown tab), "reopen" (the last closed). Each logs the tabs, with their Space and profile.
+  if (const base::CommandLine* command_line =
+          base::CommandLine::ForCurrentProcess();
+      command_line->HasSwitch("bro-profile-test")) {
+    int seconds = 8;
+    for (const std::string& step : base::SplitString(
+             command_line->GetSwitchValueASCII("bro-profile-test"), ",",
+             base::KEEP_WHITESPACE, base::SPLIT_WANT_NONEMPTY)) {
+      base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(
+          FROM_HERE,
+          base::BindOnce(&SidebarView::RunProfileTest,
+                         weak_factory_.GetWeakPtr(), step),
+          base::Seconds(seconds));
+      seconds += 4;
+    }
+  }
+
   // Development aid: --bro-open-only starts with the open tabs filter on.
   open_only_ =
       base::CommandLine::ForCurrentProcess()->HasSwitch("bro-open-only");
@@ -3108,15 +3244,6 @@ SidebarView::SidebarView(
             return page;
           },
           controller_->GetWeakPtr())));
-  extensions_pinner_ = std::make_unique<ExtensionsPinner>(
-      controller_->profile(),
-      base::BindRepeating(
-          [](base::WeakPtr<SidebarView> self) {
-            if (self) {
-              self->InvalidateLayout();
-            }
-          },
-          weak_factory_.GetWeakPtr()));
   header_->SetBottomHosts(bottom_left_, bottom_right_);
   // Drag and drop's insertion line: last, on its own layer, over the list.
   drop_line_ = AddChildView(std::make_unique<views::View>());
@@ -3333,7 +3460,7 @@ void SidebarView::Layout(PassKey) {
   extensions_row_->SetVisible(extensions_row);
   if (extensions_row) {
     const ToolbarActionsModel* actions =
-        ToolbarActionsModel::Get(controller_->profile());
+        ToolbarActionsModel::Get(controller_->active_profile());
     static_cast<ExtensionsRow*>(extensions_row_.get())
         ->SetEmpty(!actions || actions->action_ids().empty());
   }
@@ -3385,7 +3512,9 @@ void SidebarView::Layout(PassKey) {
   // With the library, what follows goes under its card, not its column.
   int list_bottom =
       library_ ? height() - tokens::kWebZoneMargin : space_bar_->y();
-  const int left = library_ ? LibraryPanel::kColumnWidth - 4 : 0;
+  // Its edges are the card's: what follows is inset by that margin.
+  const int left =
+      library_ ? LibraryPanel::kColumnWidth - tokens::kWebZoneMargin : 0;
   const int room = width - left;
   if (extensions_row) {
     // Over the bar, 4 px under what is above (the mockup's).
@@ -3404,7 +3533,7 @@ void SidebarView::Layout(PassKey) {
     const int card_height = pip_dock_->GetHeightForCardWidth(card_width);
     const int card_bottom =
         (extensions_row ? extensions_row_->y() : list_bottom) -
-        PipDockCard::kMarginBottom;
+        (library_ ? 0 : PipDockCard::kMarginBottom);
     pip_dock_->SetBounds(left + PipDockCard::kMarginX,
                          card_bottom - card_height, card_width, card_height);
     list_bottom = pip_dock_->y() - PipDockCard::kMarginTop;
@@ -3476,6 +3605,83 @@ void SidebarView::OnThemeChanged() {
   Refresh();
 }
 
+void SidebarView::RunProfileTest(const std::string& step) {
+  const std::vector<std::string> parts = base::SplitString(
+      step, ":", base::KEEP_WHITESPACE, base::SPLIT_WANT_ALL);
+  size_t index = 0;
+  if (parts.size() > 1) {
+    base::StringToSizeT(parts[1], &index);
+  }
+  index = std::min(index, controller_->spaces().size() - 1);
+  const std::string space = controller_->spaces()[index].id;
+  if (parts[0] == "new") {
+    controller_->SetSpaceProfile(
+        space, controller_->AddSpaceProfile(controller_->FreeProfileName(
+                   controller_->spaces()[index].name)));
+  } else if (parts[0] == "set") {
+    controller_->SetSpaceProfile(space, parts.size() > 2 ? parts[2] : "");
+  } else if (parts[0] == "space") {
+    controller_->ActivateSpace(space);
+  } else if (parts[0] == "add") {
+    controller_->AddSpace();
+  } else if (parts[0] == "close" || parts[0] == "reopen") {
+    chrome::ExecuteCommand(browser_view_->browser(), parts[0] == "close"
+                                                         ? IDC_CLOSE_TAB
+                                                         : IDC_RESTORE_TAB);
+  } else if (parts[0] == "delete" && !controller_->SpaceProfiles().empty()) {
+    controller_->DeleteSpaceProfile(controller_->SpaceProfiles().back().id);
+  }
+  base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(
+      FROM_HERE,
+      base::BindOnce(
+          [](base::WeakPtr<SidebarView> self, const std::string& step) {
+            if (!self) {
+              return;
+            }
+            LOG(ERROR) << "Bro profile-test: " << step << ", extensions de \""
+                       << profiles::IdOf(self->extensions_profile_) << "\"";
+            TabStripModel* model =
+                self->browser_view_->browser()->GetTabStripModel();
+            for (int i = 0; i < model->count(); ++i) {
+              tabs::TabInterface* tab = model->GetTabAtIndex(i);
+              LOG(ERROR) << "Bro profile-test:   "
+                         << tab->GetContents()->GetVisibleURL().spec().substr(
+                                0, 60)
+                         << " Space " << self->controller_->SpaceOf(tab)
+                         << " profil \""
+                         << profiles::IdOf(
+                                tab->GetContents()->GetBrowserContext())
+                         << "\"";
+            }
+          },
+          weak_factory_.GetWeakPtr(), step),
+      base::Seconds(3));
+}
+
+void SidebarView::ShowExtensionsOfSpace() {
+  Profile* profile = controller_->active_profile();
+  if (extensions_profile_ == profile) {
+    return;
+  }
+  // At first the window's own are there.
+  const bool first = !extensions_profile_;
+  extensions_profile_ = profile;
+  extensions_pinner_.reset();
+  if (!first || profile != controller_->profile()) {
+    header_->ShowExtensionsOf(profile);
+  }
+  extensions_pinner_ = std::make_unique<ExtensionsPinner>(
+      profile,
+      base::BindRepeating(
+          [](base::WeakPtr<SidebarView> self) {
+            if (self) {
+              self->InvalidateLayout();
+            }
+          },
+          weak_factory_.GetWeakPtr()));
+  InvalidateLayout();
+}
+
 void SidebarView::Refresh() {
   // A dragged row must stay where it is until it is dropped.
   if (dragging_) {
@@ -3485,6 +3691,7 @@ void SidebarView::Refresh() {
   if (!GetColorProvider()) {
     return;  // Not in a widget yet; OnThemeChanged() will call back.
   }
+  ShowExtensionsOfSpace();
   const spaces::Space& space = controller_->active_space();
   if (library_) {
     tabs::TabInterface* active = controller_->ActiveTab();
@@ -4489,6 +4696,11 @@ bool SidebarView::RunCommand(int command_id) {
       return true;
     case IDC_BRO_CAPTURE:
       StartCapture(browser_view_);
+      return true;
+    case IDC_BRO_MINI_PLAYER:
+      if (active) {
+        VideoPip::For(active->GetContents())->Toggle();
+      }
       return true;
     case IDC_BRO_LAYOUTS:
       command_bar_->ShowLayouts();

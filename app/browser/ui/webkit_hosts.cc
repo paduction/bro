@@ -9,6 +9,9 @@
 #include "base/scoped_observation.h"
 #include "base/task/sequenced_task_runner.h"
 #include "base/time/time.h"
+#include "bro/browser/ui/bro_design_tokens.h"
+#include "bro/browser/ui/bro_icons.h"
+#include "bro/browser/ui/bro_strings.h"
 #include "bro/browser/ui/sidebar_state.h"
 #include "bro/browser/ui/spaces_controller.h"
 #include "bro/browser/webkit/webkit_page.h"
@@ -25,7 +28,15 @@
 #include "content/public/browser/web_contents.h"
 #include "ui/base/metadata/metadata_header_macros.h"
 #include "ui/base/metadata/metadata_impl_macros.h"
+#include "ui/color/color_id.h"
+#include "ui/color/color_provider.h"
+#include "ui/compositor/layer.h"
+#include "ui/gfx/canvas.h"
+#include "ui/gfx/color_utils.h"
+#include "ui/gfx/font_list.h"
 #include "ui/gfx/image/image.h"
+#include "ui/views/accessibility/view_accessibility.h"
+#include "ui/views/controls/button/button.h"
 #include "ui/views/controls/native/native_view_host.h"
 #include "ui/views/view_class_properties.h"
 #include "ui/views/view_observer.h"
@@ -133,6 +144,107 @@ class WebKitHosts::Host : public views::NativeViewHost,
 BEGIN_METADATA(WebKitHosts, Host)
 END_METADATA
 
+// The whole page goes with its video in the mini player: when the user sent
+// it there with the tab in sight, this says so in its place. A click brings
+// it back.
+class WebKitHosts::Away : public views::Button {
+  METADATA_HEADER(Away, views::Button)
+
+ public:
+  Away()
+      : views::Button(base::BindRepeating([] {
+          // Deletes this, later (Update()).
+          PictureInPictureWindowManager::GetInstance()->ExitPictureInPicture();
+        })) {
+    SetProperty(views::kViewIgnoredByLayoutKey, true);
+    SetPaintToLayer();
+    layer()->SetFillsBoundsOpaquely(false);
+    GetViewAccessibility().SetName(Tr(u"Remettre la vidéo dans la page"));
+    SetInstallFocusRingOnFocus(false);
+  }
+  Away(const Away&) = delete;
+  Away& operator=(const Away&) = delete;
+  ~Away() override = default;
+
+  void Show(ContentsWebView* under) {
+    place_ = std::make_unique<Place>(this, under);
+    Fit(under);
+  }
+
+  void Remove() {
+    place_.reset();
+    parent()->RemoveChildViewT(this);
+  }
+
+  void Fit(ContentsWebView* under) {
+    SetBoundsRect(under->bounds());
+    layer()->SetRoundedCornerRadius(under->GetBackgroundRadii());
+  }
+
+  // views::Button:
+  void StateChanged(ButtonState old_state) override {
+    views::Button::StateChanged(old_state);
+    SchedulePaint();
+  }
+  void OnThemeChanged() override {
+    views::Button::OnThemeChanged();
+    SchedulePaint();
+  }
+  void PaintButtonContents(gfx::Canvas* canvas) override {
+    const bool dark =
+        GetColorProvider() &&
+        color_utils::IsDark(GetColorProvider()->GetColor(ui::kColorSysSurface));
+    canvas->DrawColor(dark ? SkColorSetRGB(0x1C, 0x1C, 0x1E)
+                           : SkColorSetRGB(0xF5, 0xF5, 0xF7));
+    const bool lit = GetState() == STATE_HOVERED || GetState() == STATE_PRESSED;
+    const SkColor text =
+        dark ? tokens::kTextDark : tokens::kTextLight;
+    const SkColor quiet =
+        dark ? tokens::kTextSecondaryDark : tokens::kTextSecondaryLight;
+    const int middle = height() / 2;
+    constexpr float kIcon = 32;
+    PaintIcon(canvas, Icon::kPip,
+              gfx::RectF((width() - kIcon) / 2, middle - 54, kIcon, kIcon),
+              lit ? text : quiet);
+    const gfx::FontList font;
+    canvas->DrawStringRectWithFlags(
+        Tr(u"La vidéo est dans le mini lecteur"),
+        font.DeriveWithSizeDelta(2).DeriveWithWeight(
+            gfx::Font::Weight::SEMIBOLD),
+        text, gfx::Rect(0, middle - 8, width(), 22),
+        gfx::Canvas::TEXT_ALIGN_CENTER);
+    canvas->DrawStringRectWithFlags(
+        Tr(u"Cliquer pour la remettre ici"), font, lit ? text : quiet,
+        gfx::Rect(0, middle + 18, width(), 20),
+        gfx::Canvas::TEXT_ALIGN_CENTER);
+  }
+
+  base::WeakPtr<Away> GetWeakPtr() { return weak_factory_.GetWeakPtr(); }
+
+ private:
+  // Follows the page's bounds (views::Button already observes views).
+  class Place : public views::ViewObserver {
+   public:
+    Place(Away* away, ContentsWebView* under) : away_(away) {
+      under_.Observe(under);
+    }
+    void OnViewBoundsChanged(views::View* observed) override {
+      away_->Fit(static_cast<ContentsWebView*>(observed));
+    }
+    void OnViewIsDeleting(views::View* observed) override { under_.Reset(); }
+
+   private:
+    const raw_ptr<Away> away_;
+    base::ScopedObservation<views::View, views::ViewObserver> under_{this};
+  };
+
+  std::unique_ptr<Place> place_;
+  base::WeakPtrFactory<Away> weak_factory_{this};
+};
+
+BEGIN_METADATA(WebKitHosts, Away)
+END_METADATA
+
 namespace {
 
 // For the sidebar's pinned sites and favorites, which read the profile's.
@@ -174,6 +286,11 @@ WebKitHosts::~WebKitHosts() {
       host->Remove();
     }
   }
+  for (const base::WeakPtr<Away>& away : aways_) {
+    if (away) {
+      away->Remove();
+    }
+  }
 }
 
 void WebKitHosts::UpdateSoon() {
@@ -187,7 +304,8 @@ void WebKitHosts::UpdateSoon() {
 }
 
 void WebKitHosts::TakeBack(base::WeakPtr<webkit::WebKitPage> page) {
-  if (!page || !page->floating() || !browser_view_->multi_contents_view()) {
+  if (!page || !page->floating() || page->floats_by_hand() ||
+      !browser_view_->multi_contents_view()) {
     return;
   }
   for (ContentsContainerView* card :
@@ -203,6 +321,7 @@ void WebKitHosts::TakeBack(base::WeakPtr<webkit::WebKitPage> page) {
 void WebKitHosts::Update() {
   soon_ = false;
   std::erase_if(hosts_, [](const auto& host) { return !host; });
+  std::erase_if(aways_, [](const auto& away) { return !away; });
   if (!browser_view_->multi_contents_view()) {
     return;
   }
@@ -213,6 +332,7 @@ void WebKitHosts::Update() {
         card->GetVisible() ? under->web_contents() : nullptr;
     webkit::WebKitPage* page =
         contents ? webkit::WebKitPage::FromWebContents(contents) : nullptr;
+    const bool by_hand = page && page->floating() && page->floats_by_hand();
     if (page && page->floating()) {
       // Being left, or shown again without its tab being the active one (a
       // split): then its video comes back.
@@ -225,6 +345,17 @@ void WebKitHosts::Update() {
     }
     if (page && !page->shown()) {
       page = nullptr;
+    }
+    auto away = std::ranges::find_if(aways_, [&](const auto& away) {
+      return away && away->parent() == card;
+    });
+    if (away == aways_.end() && by_hand) {
+      Away* view = card->AddChildViewAt(std::make_unique<Away>(),
+                                        card->GetIndexOf(under).value() + 1);
+      aways_.push_back(view->GetWeakPtr());
+      view->Show(under);
+    } else if (away != aways_.end() && !by_hand) {
+      (*away)->Remove();
     }
     auto found = std::ranges::find_if(hosts_, [&](const auto& host) {
       return host && host->parent() == card;
